@@ -2,7 +2,7 @@
 // with EXACTLY the agent-suppliable arguments — and the deterministic tick
 // policy holds against test doubles of the dispatch primitive.
 //
-// MIRROR NOTE (kept in lockstep by review, the extension-kind-gate convention):
+// MIRROR NOTE (kept in lockstep by review, the extension convention):
 // the pinned field lists and the doubles below mirror the AUTHORITATIVE host
 // contracts in the cinatra monorepo —
 //   - src/lib/project-instantiation.ts   (ProjectInstantiationInput)

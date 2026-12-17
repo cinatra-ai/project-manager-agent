@@ -1,0 +1,43 @@
+name: extension-conformance-gate
+
+# This workflow runs the application's extension conformance checker over this
+# connector on every pull request and on every push to main. The checker reads
+# the connector's package and source and fails when they break a rule for
+# extensions, for example when a connector claims an artifact type, registers
+# an artifact display or imports outside the extension SDK.
+#
+# Both pins below name the same commit of the application: the reference of the
+# reusable workflow and its ref input must stay equal. A maintained rollout tool
+# writes this file and advances both pins together.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  extension-conformance-gate:
+    uses: cinatra-ai/cinatra/.github/workflows/extension-conformance-gate-reusable.yml@33578e6448ce76e97c0c7e7a394b1ed3148dcb88 # v0.1.8
+    with:
+      ref: 33578e6448ce76e97c0c7e7a394b1ed3148dcb88
+      enforce: true
+
+  # The organization's rules and the check suite wait for a check of this name.
+  # It runs whatever became of the conformance check above, and passes only when
+  # that check succeeded: a failed, cancelled or skipped check fails this one.
+  kind-gates:
+    needs: extension-conformance-gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Pass only when the conformance check succeeded
+        env:
+          RESULT: ${{ needs.extension-conformance-gate.result }}
+        run: |
+          echo "The conformance check ended with: ${RESULT:-no result}"
+          test "$RESULT" = "success"

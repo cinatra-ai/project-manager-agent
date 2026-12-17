@@ -20,6 +20,3 @@ vitest.config.* export-ignore
 # Git/dev plumbing (source archive only; npm strips these from tarballs)
 .gitattributes export-ignore
 .gitignore export-ignore
-
-# CI-only kind gate script (run by .github/workflows/ci.yml, not at runtime)
-extension-kind-gate.mjs export-ignore
