@@ -5,3 +5,4 @@
 import "./tick-shell-contract.test.mjs";
 import "./start-input-contract.test.mjs";
 import "./pm-seat-manifest.test.mjs";
+import "./templates-shape.test.mjs";
