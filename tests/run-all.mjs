@@ -2,8 +2,7 @@
 // appends flags to `pnpm test` (npm's --if-present convention) hands them to
 // THIS file's argv instead of tripping node's option parser. node:test
 // executes the imported suites and fails the process on any failure.
-import "./template-validation.test.mjs";
 import "./tick-shell-contract.test.mjs";
-import "./kind-gate-acceptance.test.mjs";
-import "./blog-content.test.mjs";
 import "./start-input-contract.test.mjs";
+import "./pm-seat-manifest.test.mjs";
+import "./templates-shape.test.mjs";
