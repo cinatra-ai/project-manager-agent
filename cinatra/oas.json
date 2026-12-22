@@ -3,7 +3,7 @@
   "component_type": "Flow",
   "id": "project-manager-agent-flow",
   "name": "Project Manager",
-  "description": "Generic project-manager agent: instantiates a typed project template into the configured PM work store and ticks it to completion. Thin tick-shell: the flow carries the deterministic phase sequencing (instantiate -> tick -> report); every state decision is made by the host primitives (instantiateProject, the readyItems validator, dispatchProjectWorker), never by prose.",
+  "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. A flow step reads the template through the host's artifact read. One model step then checks the template and the inputs, and only then asks the agent of the project tool (through the agent run tool) to set the project up and to report its work items. A second model step follows the plan for the day: it starts the agent of each ready task with the task text as its brief, once per task, and asks the tool agent to comment on and to close work items. People mark checkpoints done and decide approvals; the agent of the tool shows every write to a person first.",
   "metadata": {
     "cinatra": {
       "type": "flow",
@@ -13,139 +13,360 @@
         "preferredProvider": "anthropic",
         "preferredModel": "claude-sonnet-4-6"
       },
-      "toolboxes": [],
-      "projectPrimitiveTools": {
-        "description": "The host tool surface this tick-shell drives. Each tool is a run-token-authenticated MCP tool the host exposes to the PM seat's own run; the host binds every hostDerived operand server-side (auth-derived org, the persisted instance, the live project lease, the calling tick run) and NEVER accepts them from the model. agentSupplied lists are the COMPLETE set the model may pass - pinned by this repo's tick-shell contract tests against the host primitive input contracts (cinatra src/lib/project-instantiation.ts + src/lib/project-dispatch.ts).",
-        "project_instantiate": {
-          "primitive": "instantiateProject + deterministic materialization (materializeProjectTemplate find-or-create into the persisted provider's PmWorkStore; anchorDate is the MaterializeOptions.anchorDate operand - instantiateProject itself takes no date)",
-          "agentSupplied": ["projectRef", "templatePackage", "anchorDate", "projectId", "configuredProviderId"],
-          "hostDerived": ["orgId", "pmAgentPackage"],
-          "outcomes": ["instantiated", "already_instantiated", "rejected", "failed"]
-        },
-        "project_tick_context": {
-          "primitive": "readyItems (sdk-extensions project-template-contract) over the persisted instance's live PM work items",
-          "agentSupplied": ["projectRef", "asOf"],
-          "hostDerived": ["orgId", "instance", "items", "readySet"],
-          "outcomes": ["context", "rejected", "failed"]
-        },
-        "project_dispatch_worker": {
-          "primitive": "dispatchProjectWorker",
-          "agentSupplied": ["projectRef", "pick", "role", "asOf", "actionVersion", "runInput"],
-          "hostDerived": ["orgId", "items", "lease", "parentRunId"],
-          "outcomes": ["dispatched", "already_dispatched", "rejected", "failed"]
-        }
-      }
+      "toolboxes": []
     }
   },
   "inputs": [
-    { "title": "project_ref", "type": "string" },
-    { "title": "template_package", "type": "string" },
-    { "title": "anchor_date", "type": "string" },
-    { "title": "as_of", "type": "string", "description": "Enter the date in YYYY-MM-DD format for deciding which project tasks are ready to run." },
-    { "title": "configured_provider_id", "type": "string", "description": "Optional connected PM provider ID. Leave blank to use the existing project binding or the only connected provider; ambiguous or missing providers are refused.", "default": "" },
-    { "title": "project_id", "type": "string", "description": "Optional project ID for the project instance. Leave blank when the project has no project scope.", "default": "" }
+    {
+      "title": "project_ref",
+      "type": "string",
+      "description": "The project's reference: 1 to 64 characters, letters, digits and . _ : - only. Each work item of the project is keyed <project_ref>/<task id>, so the same reference always finds the same work items."
+    },
+    {
+      "title": "template_artifact_id",
+      "type": "string",
+      "description": "The Cinatra project template item that holds the project's plan."
+    },
+    {
+      "title": "anchor_date",
+      "type": "string",
+      "description": "The date of the template's anchor (for example the target release date), in YYYY-MM-DD format. Every start and due date is counted from it."
+    },
+    {
+      "title": "as_of",
+      "type": "string",
+      "description": "Enter the date in YYYY-MM-DD format for deciding which project tasks are ready to run."
+    },
+    {
+      "title": "tool_agent",
+      "type": "string",
+      "description": "The package name of the agent of the project tool that holds the work items, for example @cinatra-ai/plane-agent. It is the only agent that changes anything in the project tool."
+    },
+    {
+      "title": "assignees",
+      "type": "string",
+      "default": "",
+      "description": "Optional: who in the project tool takes the template's roles, one role per line as role=member ID (for example organization=<member id>). Leave blank to run the project without assignees."
+    },
+    {
+      "title": "request_round",
+      "type": "string",
+      "default": "1",
+      "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, after the set-up failed, or to read the project's work items again on the same day."
+    },
+    {
+      "title": "cinatra_run_id",
+      "type": "string",
+      "default": ""
+    }
   ],
   "outputs": [
-    { "title": "result", "type": "string" }
+    {
+      "title": "result",
+      "type": "string"
+    }
   ],
-  "start_node": { "$component_ref": "start" },
+  "start_node": {
+    "$component_ref": "start"
+  },
   "nodes": [
-    { "$component_ref": "start" },
-    { "$component_ref": "instantiate" },
-    { "$component_ref": "tick" },
-    { "$component_ref": "end" }
+    {
+      "$component_ref": "start"
+    },
+    {
+      "$component_ref": "read_template"
+    },
+    {
+      "$component_ref": "read_project"
+    },
+    {
+      "$component_ref": "tick"
+    },
+    {
+      "$component_ref": "end"
+    }
   ],
   "control_flow_connections": [
     {
       "component_type": "ControlFlowEdge",
-      "name": "start_to_instantiate",
-      "from_node": { "$component_ref": "start" },
-      "to_node": { "$component_ref": "instantiate" }
+      "name": "start_to_read_template",
+      "from_node": {
+        "$component_ref": "start"
+      },
+      "to_node": {
+        "$component_ref": "read_template"
+      }
     },
     {
       "component_type": "ControlFlowEdge",
-      "name": "instantiate_to_tick",
-      "from_node": { "$component_ref": "instantiate" },
-      "to_node": { "$component_ref": "tick" }
+      "name": "read_template_to_read_project",
+      "from_node": {
+        "$component_ref": "read_template"
+      },
+      "to_node": {
+        "$component_ref": "read_project"
+      }
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "read_project_to_tick",
+      "from_node": {
+        "$component_ref": "read_project"
+      },
+      "to_node": {
+        "$component_ref": "tick"
+      }
     },
     {
       "component_type": "ControlFlowEdge",
       "name": "tick_to_end",
-      "from_node": { "$component_ref": "tick" },
-      "to_node": { "$component_ref": "end" }
+      "from_node": {
+        "$component_ref": "tick"
+      },
+      "to_node": {
+        "$component_ref": "end"
+      }
     }
   ],
   "data_flow_connections": [
     {
       "component_type": "DataFlowEdge",
-      "name": "start_project_ref_to_instantiate",
-      "source_node": { "$component_ref": "start" },
+      "name": "start_template_artifact_id_to_read_template_template_artifact_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "template_artifact_id",
+      "destination_node": {
+        "$component_ref": "read_template"
+      },
+      "destination_input": "template_artifact_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_cinatra_run_id_to_read_template_cinatra_run_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "cinatra_run_id",
+      "destination_node": {
+        "$component_ref": "read_template"
+      },
+      "destination_input": "cinatra_run_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_tool_agent_to_read_project_tool_agent",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "tool_agent",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "tool_agent"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_project_ref_to_read_project_project_ref",
+      "source_node": {
+        "$component_ref": "start"
+      },
       "source_output": "project_ref",
-      "destination_node": { "$component_ref": "instantiate" },
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
       "destination_input": "project_ref"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_template_package_to_instantiate",
-      "source_node": { "$component_ref": "start" },
-      "source_output": "template_package",
-      "destination_node": { "$component_ref": "instantiate" },
-      "destination_input": "template_package"
+      "name": "start_template_artifact_id_to_read_project_template_artifact_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "template_artifact_id",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "template_artifact_id"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_anchor_date_to_instantiate",
-      "source_node": { "$component_ref": "start" },
+      "name": "start_anchor_date_to_read_project_anchor_date",
+      "source_node": {
+        "$component_ref": "start"
+      },
       "source_output": "anchor_date",
-      "destination_node": { "$component_ref": "instantiate" },
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
       "destination_input": "anchor_date"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_configured_provider_id_to_instantiate",
-      "source_node": { "$component_ref": "start" },
-      "source_output": "configured_provider_id",
-      "destination_node": { "$component_ref": "instantiate" },
-      "destination_input": "configured_provider_id"
+      "name": "start_assignees_to_read_project_assignees",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "assignees",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "assignees"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_project_id_to_instantiate",
-      "source_node": { "$component_ref": "start" },
-      "source_output": "project_id",
-      "destination_node": { "$component_ref": "instantiate" },
-      "destination_input": "project_id"
+      "name": "start_request_round_to_read_project_request_round",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "request_round",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "request_round"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_project_ref_to_tick",
-      "source_node": { "$component_ref": "start" },
-      "source_output": "project_ref",
-      "destination_node": { "$component_ref": "tick" },
-      "destination_input": "project_ref"
-    },
-    {
-      "component_type": "DataFlowEdge",
-      "name": "start_as_of_to_tick",
-      "source_node": { "$component_ref": "start" },
+      "name": "start_as_of_to_read_project_as_of",
+      "source_node": {
+        "$component_ref": "start"
+      },
       "source_output": "as_of",
-      "destination_node": { "$component_ref": "tick" },
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
       "destination_input": "as_of"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "instantiate_result_to_tick",
-      "source_node": { "$component_ref": "instantiate" },
-      "source_output": "result",
-      "destination_node": { "$component_ref": "tick" },
-      "destination_input": "instantiation"
+      "name": "read_template_text_to_read_project_template_text",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "text",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "template_text"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_truncated_to_read_project_truncated",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "truncated",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "truncated"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_tool_agent_to_tick_tool_agent",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "tool_agent",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "tool_agent"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_project_ref_to_tick_project_ref",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "project_ref",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "project_ref"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_as_of_to_tick_as_of",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "as_of",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "as_of"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_text_to_tick_template_text",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "text",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "template_text"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_truncated_to_tick_truncated",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "truncated",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "truncated"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_project_project_status_to_tick_project_status",
+      "source_node": {
+        "$component_ref": "read_project"
+      },
+      "source_output": "project_status",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "project_status"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_project_items_to_tick_items",
+      "source_node": {
+        "$component_ref": "read_project"
+      },
+      "source_output": "items",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "items"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_project_read_note_to_tick_read_note",
+      "source_node": {
+        "$component_ref": "read_project"
+      },
+      "source_output": "read_note",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "read_note"
     },
     {
       "component_type": "DataFlowEdge",
       "name": "tick_result_to_end_result",
-      "source_node": { "$component_ref": "tick" },
+      "source_node": {
+        "$component_ref": "tick"
+      },
       "source_output": "result",
-      "destination_node": { "$component_ref": "end" },
+      "destination_node": {
+        "$component_ref": "end"
+      },
       "destination_input": "result"
     }
   ],
@@ -156,85 +377,265 @@
       "name": "Inputs",
       "metadata": {
         "cinatra": {
-          "required": ["project_ref", "template_package", "anchor_date", "as_of"]
+          "required": [
+            "project_ref",
+            "template_artifact_id",
+            "anchor_date",
+            "as_of",
+            "tool_agent"
+          ],
+          "hidden": [
+            "cinatra_run_id"
+          ]
         }
       },
       "inputs": [
-        { "title": "project_ref", "type": "string" },
-        { "title": "template_package", "type": "string" },
-        { "title": "anchor_date", "type": "string" },
-        { "title": "as_of", "type": "string", "description": "Enter the date in YYYY-MM-DD format for deciding which project tasks are ready to run." },
-        { "title": "configured_provider_id", "type": "string", "description": "Optional connected PM provider ID. Leave blank to use the existing project binding or the only connected provider; ambiguous or missing providers are refused.", "default": "" },
-        { "title": "project_id", "type": "string", "description": "Optional project ID for the project instance. Leave blank when the project has no project scope.", "default": "" }
+        {
+          "title": "project_ref",
+          "type": "string",
+          "description": "The project's reference: 1 to 64 characters, letters, digits and . _ : - only. Each work item of the project is keyed <project_ref>/<task id>, so the same reference always finds the same work items."
+        },
+        {
+          "title": "template_artifact_id",
+          "type": "string",
+          "description": "The Cinatra project template item that holds the project's plan."
+        },
+        {
+          "title": "anchor_date",
+          "type": "string",
+          "description": "The date of the template's anchor (for example the target release date), in YYYY-MM-DD format. Every start and due date is counted from it."
+        },
+        {
+          "title": "as_of",
+          "type": "string",
+          "description": "Enter the date in YYYY-MM-DD format for deciding which project tasks are ready to run."
+        },
+        {
+          "title": "tool_agent",
+          "type": "string",
+          "description": "The package name of the agent of the project tool that holds the work items, for example @cinatra-ai/plane-agent. It is the only agent that changes anything in the project tool."
+        },
+        {
+          "title": "assignees",
+          "type": "string",
+          "default": "",
+          "description": "Optional: who in the project tool takes the template's roles, one role per line as role=member ID (for example organization=<member id>). Leave blank to run the project without assignees."
+        },
+        {
+          "title": "request_round",
+          "type": "string",
+          "default": "1",
+          "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, after the set-up failed, or to read the project's work items again on the same day."
+        },
+        {
+          "title": "cinatra_run_id",
+          "type": "string",
+          "default": ""
+        }
       ]
     },
-    "instantiate": {
+    "read_template": {
       "component_type": "ApiNode",
-      "id": "instantiate",
-      "name": "Instantiate the project (host primitive, sticky fail-closed)",
+      "id": "read_template",
+      "name": "Read the project template",
+      "url": "{{CINATRA_BASE_URL}}/api/agents/passthrough",
+      "http_method": "POST",
+      "data": {
+        "tool": "artifact_content_read",
+        "input": {
+          "artifactId": "{{ template_artifact_id }}",
+          "objectType": "@cinatra-ai/project-template-artifacts:project-template"
+        },
+        "agent_run_id": "{{ cinatra_run_id }}"
+      },
+      "inputs": [
+        {
+          "title": "template_artifact_id",
+          "type": "string"
+        },
+        {
+          "title": "cinatra_run_id",
+          "type": "string",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "title": "artifactId",
+          "type": "string"
+        },
+        {
+          "title": "representationRevisionId",
+          "type": "string"
+        },
+        {
+          "title": "text",
+          "type": "string"
+        },
+        {
+          "title": "truncated",
+          "type": "boolean"
+        }
+      ],
+      "metadata": {
+        "cinatra": {
+          "riskClass": "read_only",
+          "requiresApproval": false,
+          "publishes": false,
+          "description": "Reads the text of the project template item through the host's content read (artifact_content_read), bound to the project template type and admitted by this package's declared @cinatra-ai/project-template-artifacts edge. It writes nothing. A failure of the read stops the run with the read's own error, before any model step runs.",
+          "packageName": "@cinatra-ai/project-manager-agent"
+        }
+      }
+    },
+    "read_project": {
+      "component_type": "ApiNode",
+      "id": "read_project",
+      "name": "Read the project from the agent of the project tool",
       "url": "{{CINATRA_BASE_URL}}/api/llm-bridge",
       "http_method": "POST",
       "data": {
         "agent_id": "project-manager-agent",
-        "system": "You are the Project Manager agent in the INSTANTIATE phase. Follow the SKILL.md INSTANTIATE recipe exactly and return a single JSON object as specified there - nothing else.",
-        "user": "PHASE: INSTANTIATE\n\nInstantiate (or idempotently re-resolve) the project instance by calling the project_instantiate tool EXACTLY ONCE with EXACTLY these arguments and no others:\n- projectRef: {{ project_ref }}\n- templatePackage: {{ template_package }}\n- anchorDate: {{ anchor_date }}\n- projectId: {{ project_id }} (omit the argument when blank)\n- configuredProviderId: {{ configured_provider_id }} (omit the argument when blank)\n\nThen return the phase-result JSON per the SKILL.md INSTANTIATE recipe.",
+        "system": "You are the Project Manager agent in the READ PROJECT phase. Follow the READ PROJECT recipe of your skill exactly and return a single JSON object as specified there, nothing else.",
+        "user": "PHASE: READ PROJECT\n\nAsk the agent of the project tool for the project's work items, as your READ PROJECT recipe says.\n\nInputs:\n- tool_agent: {{ tool_agent }}\n- project_ref: {{ project_ref }}\n- template_artifact_id: {{ template_artifact_id }}\n- anchor_date: {{ anchor_date }}\n- as_of: {{ as_of }}\n- assignees: {{ assignees }}\n- request_round: {{ request_round }}\n- template_truncated: {{ truncated }}\n- template_text (the project template): {{ template_text }}\n\nThen return the phase-result JSON per the READ PROJECT recipe.",
         "cinatra_llm": {
           "preferredProvider": "anthropic",
           "preferredModel": "claude-sonnet-4-6"
         }
       },
       "inputs": [
-        { "title": "project_ref", "type": "string" },
-        { "title": "template_package", "type": "string" },
-        { "title": "anchor_date", "type": "string" },
-        { "title": "configured_provider_id", "type": "string" },
-        { "title": "project_id", "type": "string" }
+        {
+          "title": "tool_agent",
+          "type": "string"
+        },
+        {
+          "title": "project_ref",
+          "type": "string"
+        },
+        {
+          "title": "template_artifact_id",
+          "type": "string"
+        },
+        {
+          "title": "anchor_date",
+          "type": "string"
+        },
+        {
+          "title": "assignees",
+          "type": "string"
+        },
+        {
+          "title": "request_round",
+          "type": "string"
+        },
+        {
+          "title": "as_of",
+          "type": "string"
+        },
+        {
+          "title": "template_text",
+          "type": "string"
+        },
+        {
+          "title": "truncated",
+          "type": "boolean"
+        }
       ],
       "outputs": [
-        { "title": "result", "type": "string" }
+        {
+          "title": "project_status",
+          "type": "string"
+        },
+        {
+          "title": "items",
+          "type": "string"
+        },
+        {
+          "title": "read_note",
+          "type": "string"
+        }
       ],
       "metadata": {
         "cinatra": {
           "riskClass": "write",
           "requiresApproval": false,
+          "publishes": false,
           "packageName": "@cinatra-ai/project-manager-agent",
-          "phase": "instantiate",
-          "tools": ["project_instantiate"],
-          "description": "Thin shell over the host instantiateProject primitive: PM-seat kind gate, template authority (installed finalized payload, never caller bytes), once-at-instantiation provider selection (configured wins; auto iff exactly one; fail-closed on none/several), sticky-binding idempotency/INSTANCE_DRIFT. The model passes ONLY the agentSupplied arguments; the host derives orgId and the PM seat from the authenticated run."
+          "phase": "read_project",
+          "tools": [
+            "agent_run",
+            "agent_run_get"
+          ],
+          "description": "A model step that first checks the template and the inputs, and asks nobody when a check fails. It then asks the agent of the project tool, through the agent run tool, to set the project up (once per round, under a fixed start key) and to read the project's work items (once per day and round, under a fixed start key). It reads the answers with the run read tool and returns the project status (ready, waiting, refused or failed), the work items as text and a one-line note. It writes nothing in the project tool itself: the tool agent shows every write to a person first."
         }
       }
     },
     "tick": {
       "component_type": "ApiNode",
       "id": "tick",
-      "name": "Tick: ready set -> dispatch workers, surface human work",
+      "name": "Tick: start the ready tasks, ask the tool agent for comments and closes",
       "url": "{{CINATRA_BASE_URL}}/api/llm-bridge",
       "http_method": "POST",
       "data": {
         "agent_id": "project-manager-agent",
-        "system": "You are the Project Manager agent in the TICK phase. Follow the SKILL.md TICK recipe exactly and return a single JSON object as specified there - nothing else.",
-        "user": "PHASE: TICK\n\nInstantiation phase result (JSON): {{ instantiation }}\n\nTick the project:\n1. Call project_tick_context with projectRef: {{ project_ref }} and asOf: {{ as_of }} (omit asOf when blank; the host defaults it to today). The host returns the persisted instance, every cinatra-managed work item in the project scope, and the machine-computed ready set.\n2. For EACH ready item whose template task binds a worker role, call project_dispatch_worker with exactly: projectRef, pick (the item's naturalKey), role (the template task's role - never a package name), asOf, actionVersion (0 unless the SKILL.md recovery rule says otherwise), runInput (per the SKILL.md runInput rule).\n3. NEVER dispatch human or approval items; report them as waiting-on-human instead.\n\nThen return the phase-result JSON per the SKILL.md TICK recipe.",
+        "system": "You are the Project Manager agent in the TICK phase. Follow the TICK recipe of your skill exactly and return a single JSON object as specified there, nothing else.",
+        "user": "PHASE: TICK\n\nFollow the project for the day {{ as_of }}, as your TICK recipe says.\n\nInputs:\n- tool_agent: {{ tool_agent }}\n- project_ref: {{ project_ref }}\n- as_of: {{ as_of }}\n- template_truncated: {{ truncated }}\n- project_status: {{ project_status }}\n- read_note: {{ read_note }}\n- items (the project's work items, as the tool agent reported them): {{ items }}\n- template_text (the project template): {{ template_text }}\n\nThen return the phase-result JSON per the TICK recipe.",
         "cinatra_llm": {
           "preferredProvider": "anthropic",
           "preferredModel": "claude-sonnet-4-6"
         }
       },
       "inputs": [
-        { "title": "project_ref", "type": "string" },
-        { "title": "as_of", "type": "string" },
-        { "title": "instantiation", "type": "string" }
+        {
+          "title": "tool_agent",
+          "type": "string"
+        },
+        {
+          "title": "project_ref",
+          "type": "string"
+        },
+        {
+          "title": "as_of",
+          "type": "string"
+        },
+        {
+          "title": "truncated",
+          "type": "boolean"
+        },
+        {
+          "title": "project_status",
+          "type": "string"
+        },
+        {
+          "title": "read_note",
+          "type": "string"
+        },
+        {
+          "title": "items",
+          "type": "string"
+        },
+        {
+          "title": "template_text",
+          "type": "string"
+        }
       ],
       "outputs": [
-        { "title": "result", "type": "string" }
+        {
+          "title": "result",
+          "type": "string"
+        }
       ],
       "metadata": {
         "cinatra": {
           "riskClass": "write",
           "requiresApproval": false,
+          "publishes": false,
           "packageName": "@cinatra-ai/project-manager-agent",
           "phase": "tick",
-          "tools": ["project_tick_context", "project_dispatch_worker"],
-          "description": "Thin shell over the host tick primitives. Readiness is the deterministic sdk-extensions readyItems predicate computed HOST-side (deps done + pickable status + unclaimed + start-date reached); the dispatch primitive re-validates the pick, the role binding, the worker allowlist, the lease, and the ledger idempotency before any child run exists. The model proposes picks from the host-computed ready set only; a hallucinated pick is rejected deterministically."
+          "tools": [
+            "agent_run",
+            "agent_run_get"
+          ],
+          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), starts the agent of each one through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items, reading the outcome of each finished request before it counts it as done. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
         }
       }
     },
@@ -243,7 +644,11 @@
       "id": "end",
       "name": "End",
       "outputs": [
-        { "title": "result", "type": "string", "default": "" }
+        {
+          "title": "result",
+          "type": "string",
+          "default": ""
+        }
       ]
     }
   }
