@@ -3,7 +3,7 @@
   "component_type": "Flow",
   "id": "project-manager-agent-flow",
   "name": "Project Manager",
-  "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. A flow step reads the template through the host's artifact read. One model step then asks the agent of the project tool (through the agent run tool) to set the project up and to report its work items. A second model step follows the plan for the day: it starts the agent of each ready task with the task text as its brief, once per task, and asks the tool agent to comment on and to close work items. People mark checkpoints done and decide approvals; the agent of the tool shows every write to a person first.",
+  "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. A flow step reads the template through the host's artifact read. One model step then checks the template and the inputs, and only then asks the agent of the project tool (through the agent run tool) to set the project up and to report its work items. A second model step follows the plan for the day: it starts the agent of each ready task with the task text as its brief, once per task, and asks the tool agent to comment on and to close work items. People mark checkpoints done and decide approvals; the agent of the tool shows every write to a person first.",
   "metadata": {
     "cinatra": {
       "type": "flow",
@@ -20,7 +20,7 @@
     {
       "title": "project_ref",
       "type": "string",
-      "description": "The project's reference: letters, digits and . _ : - only. Each work item of the project is keyed <project_ref>/<task id>, so the same reference always finds the same work items."
+      "description": "The project's reference: 1 to 64 characters, letters, digits and . _ : - only. Each work item of the project is keyed <project_ref>/<task id>, so the same reference always finds the same work items."
     },
     {
       "title": "template_artifact_id",
@@ -49,10 +49,10 @@
       "description": "Optional: who in the project tool takes the template's roles, one role per line as role=member ID (for example organization=<member id>). Leave blank to run the project without assignees."
     },
     {
-      "title": "set_up_round",
+      "title": "request_round",
       "type": "string",
       "default": "1",
-      "description": "Optional: the number of the set-up request. Leave it as 1. After a person declined a write of the set-up, or the set-up failed, enter 2 to ask the agent of the project tool for the set-up again, then 3, and so on."
+      "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, after the set-up failed, or to read the project's work items again on the same day."
     },
     {
       "title": "cinatra_run_id",
@@ -215,27 +215,51 @@
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_set_up_round_to_read_project_set_up_round",
+      "name": "start_request_round_to_read_project_request_round",
       "source_node": {
         "$component_ref": "start"
       },
-      "source_output": "set_up_round",
+      "source_output": "request_round",
       "destination_node": {
         "$component_ref": "read_project"
       },
-      "destination_input": "set_up_round"
+      "destination_input": "request_round"
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_cinatra_run_id_to_read_project_cinatra_run_id",
+      "name": "start_as_of_to_read_project_as_of",
       "source_node": {
         "$component_ref": "start"
       },
-      "source_output": "cinatra_run_id",
+      "source_output": "as_of",
       "destination_node": {
         "$component_ref": "read_project"
       },
-      "destination_input": "cinatra_run_id"
+      "destination_input": "as_of"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_text_to_read_project_template_text",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "text",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "template_text"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_truncated_to_read_project_truncated",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "truncated",
+      "destination_node": {
+        "$component_ref": "read_project"
+      },
+      "destination_input": "truncated"
     },
     {
       "component_type": "DataFlowEdge",
@@ -369,7 +393,7 @@
         {
           "title": "project_ref",
           "type": "string",
-          "description": "The project's reference: letters, digits and . _ : - only. Each work item of the project is keyed <project_ref>/<task id>, so the same reference always finds the same work items."
+          "description": "The project's reference: 1 to 64 characters, letters, digits and . _ : - only. Each work item of the project is keyed <project_ref>/<task id>, so the same reference always finds the same work items."
         },
         {
           "title": "template_artifact_id",
@@ -398,10 +422,10 @@
           "description": "Optional: who in the project tool takes the template's roles, one role per line as role=member ID (for example organization=<member id>). Leave blank to run the project without assignees."
         },
         {
-          "title": "set_up_round",
+          "title": "request_round",
           "type": "string",
           "default": "1",
-          "description": "Optional: the number of the set-up request. Leave it as 1. After a person declined a write of the set-up, or the set-up failed, enter 2 to ask the agent of the project tool for the set-up again, then 3, and so on."
+          "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, after the set-up failed, or to read the project's work items again on the same day."
         },
         {
           "title": "cinatra_run_id",
@@ -472,7 +496,7 @@
       "data": {
         "agent_id": "project-manager-agent",
         "system": "You are the Project Manager agent in the READ PROJECT phase. Follow the READ PROJECT recipe of your skill exactly and return a single JSON object as specified there, nothing else.",
-        "user": "PHASE: READ PROJECT\n\nAsk the agent of the project tool for the project's work items, as your READ PROJECT recipe says.\n\nInputs:\n- tool_agent: {{ tool_agent }}\n- project_ref: {{ project_ref }}\n- template_artifact_id: {{ template_artifact_id }}\n- anchor_date: {{ anchor_date }}\n- assignees: {{ assignees }}\n- set_up_round: {{ set_up_round }}\n- run id of this run: {{ cinatra_run_id }}\n\nThen return the phase-result JSON per the READ PROJECT recipe.",
+        "user": "PHASE: READ PROJECT\n\nAsk the agent of the project tool for the project's work items, as your READ PROJECT recipe says.\n\nInputs:\n- tool_agent: {{ tool_agent }}\n- project_ref: {{ project_ref }}\n- template_artifact_id: {{ template_artifact_id }}\n- anchor_date: {{ anchor_date }}\n- as_of: {{ as_of }}\n- assignees: {{ assignees }}\n- request_round: {{ request_round }}\n- template_truncated: {{ truncated }}\n- template_text (the project template): {{ template_text }}\n\nThen return the phase-result JSON per the READ PROJECT recipe.",
         "cinatra_llm": {
           "preferredProvider": "anthropic",
           "preferredModel": "claude-sonnet-4-6"
@@ -500,13 +524,20 @@
           "type": "string"
         },
         {
-          "title": "set_up_round",
+          "title": "request_round",
           "type": "string"
         },
         {
-          "title": "cinatra_run_id",
-          "type": "string",
-          "default": ""
+          "title": "as_of",
+          "type": "string"
+        },
+        {
+          "title": "template_text",
+          "type": "string"
+        },
+        {
+          "title": "truncated",
+          "type": "boolean"
         }
       ],
       "outputs": [
@@ -534,7 +565,7 @@
             "agent_run",
             "agent_run_get"
           ],
-          "description": "A model step that asks the agent of the project tool, through the agent run tool, to set the project up (once, under a fixed start key) and then to report the project's work items as the tool holds them now (one read per run). It reads the answers with the run read tool and returns the project status (ready, waiting, refused or failed), the work items as text and a one-line note. It writes nothing in the project tool itself: the tool agent shows every write to a person first."
+          "description": "A model step that first checks the template and the inputs, and asks nobody when a check fails. It then asks the agent of the project tool, through the agent run tool, to set the project up (once per round, under a fixed start key) and to read the project's work items (once per day and round, under a fixed start key). It reads the answers with the run read tool and returns the project status (ready, waiting, refused or failed), the work items as text and a one-line note. It writes nothing in the project tool itself: the tool agent shows every write to a person first."
         }
       }
     },
@@ -604,7 +635,7 @@
             "agent_run",
             "agent_run_get"
           ],
-          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), starts the agent of each one through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
+          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), starts the agent of each one through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items, reading the outcome of each finished request before it counts it as done. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
         }
       }
     },

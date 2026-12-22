@@ -11,10 +11,11 @@ Generic project manager agent: it runs a project from a Cinatra project template
 ## Capabilities
 
 - Read a project template item: its tasks, due days, dependencies, approval gates and the agent that does each task
-- Ask the agent of the project tool to set the project up, and to report the work items of the project as the tool holds them now
+- Check the template before it asks anyone for anything: a template that was read in part, or in the wrong form, or with a task id outside the limits, is refused
+- Ask the agent of the project tool to set the project up once, and to read the work items of the project as the tool holds them now, without creating or changing anything
 - Start the agent of each ready task once, with the task title and body as its brief; asking again never starts a second run
 - Start a task only when its dependencies are done and its start date has come, and list overdue work
-- Ask the agent of the project tool to comment on a work item and to close it when the agent of the task has finished
+- Ask the agent of the project tool to comment on a work item and to close it when the agent of the task has finished, and read what became of each request before it counts it as done
 - Leave checkpoints to people: a person marks a checkpoint done, and a person decides an approval
 - Send the work of a rejected approval back to its agent for revision, once
 - Report refusals and failed runs as they are, without trying again with other arguments

@@ -33,6 +33,8 @@ const AGENT_RUN_START_KEY_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
 const TOOL_AGENT_REQUEST_INPUTS = [
   "request", "project_ref", "template_artifact_id", "anchor_date", "assignees", "item_key", "comment", "close_as",
 ];
+const TOOL_AGENT_REQUESTS = ["set_up", "read", "comment", "close"];
+const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "closed", "refused", "failed"];
 const MODEL_STEP_TOOLS = ["agent_run", "agent_run_get"];
 
 const isModelStep = (node) => typeof node.url === "string" && node.url.endsWith("/api/llm-bridge");
@@ -127,7 +129,7 @@ test("every ApiNode input and every end output is fed, and every edge joins decl
 
 test("each model step is given what its recipe reads, and the tool agent by name", () => {
   const read = nodes.read_project.data.user;
-  for (const name of ["tool_agent", "project_ref", "template_artifact_id", "anchor_date", "assignees", "set_up_round", "cinatra_run_id"]) {
+  for (const name of ["tool_agent", "project_ref", "template_artifact_id", "anchor_date", "as_of", "assignees", "request_round", "truncated", "template_text"]) {
     assert.ok(read.includes(`{{ ${name} }}`), `read_project is given ${name}`);
   }
   const tick = nodes.tick.data.user;
@@ -154,30 +156,63 @@ const KEY_FORMS = [
   "<project_ref>/<task_id>",
   "<project_ref>/<task_id>/revision-1",
   "<project_ref>/request:set_up:<round>",
-  "<project_ref>/request:read:<run_id>",
+  "<project_ref>/request:read:<as_of>:<round>",
   "<project_ref>/request:comment:<task_id>:<event>",
+  "<project_ref>/request:comment:<task_id>:<event>:<work_task_id>",
   "<project_ref>/request:close:<task_id>",
 ];
+const LIMITS = { projectRef: 64, taskId: 40, round: 10 };
+const MAX_KEY = 200;
+
+// The longest value each placeholder can take under the limits the skill's check states.
+const longest = {
+  "<project_ref>": "p".repeat(LIMITS.projectRef),
+  "<task_id>": "t".repeat(LIMITS.taskId),
+  "<work_task_id>": "w".repeat(LIMITS.taskId),
+  "<round>": "9".repeat(LIMITS.round),
+  "<as_of>": "2026-12-22",
+  "<event>": "sent-back", // the longest event
+};
+const fill = (form, values) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), form);
 
 test("the skill fixes every start key, and every key follows the grammar of the run start", () => {
   const keys = section("## Start keys");
   for (const form of KEY_FORMS) assert.ok(keys.includes("`" + form + "`"), `the key ${form} is in the table`);
   const EVENTS = ["started", "ended", "sent-back", "revised"];
   for (const event of EVENTS) assert.ok(keys.includes("`" + event + "`"), `the event ${event} is named`);
-  const concrete = (form, event) => form
-    .replaceAll("<project_ref>", "acme-launch.v1:eu")
-    .replaceAll("<task_id>", "legal-2")
-    .replaceAll("<run_id>", "0d9f3b1e-5c2a-4a4e-9a63-2f1d8c7b6a50")
-    .replaceAll("<round>", "2")
-    .replaceAll("<event>", event ?? "");
-  const all = [
-    ...KEY_FORMS.filter((form) => !form.includes("<event>")).map((form) => concrete(form)),
-    ...EVENTS.map((event) => concrete("<project_ref>/request:comment:<task_id>:<event>", event)),
-  ];
+  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22" };
+  const all = [];
+  for (const form of KEY_FORMS) {
+    if (form.includes("<event>")) {
+      const events = form.includes("<work_task_id>") ? ["sent-back", "revised"] : ["started", "ended"];
+      for (const event of events) all.push(fill(form, { ...sample, "<event>": event }));
+    } else {
+      all.push(fill(form, sample));
+    }
+  }
   for (const key of all) assert.match(key, AGENT_RUN_START_KEY_RE, `${key} is a valid start key`);
   assert.equal(new Set(all).size, all.length, "no two keys are equal");
   // The key of a task is the one the task states: project reference, a slash, the task id.
-  assert.equal(concrete(KEY_FORMS[0]), "acme-launch.v1:eu/legal-2");
+  assert.equal(fill(KEY_FORMS[0], sample), "acme-launch.v1:eu/legal-2");
+  assert.ok(!keys.includes("<run_id>"), "no key depends on the id of a run");
+});
+
+test("every start key fits the 200 characters of the run start at the largest project reference, task id and round the check allows", () => {
+  const check = section("## Check before you start");
+  assert.match(check, new RegExp(`Every task id has 1 to ${LIMITS.taskId} characters`));
+  assert.match(check, new RegExp(`\`project_ref\` has 1 to ${LIMITS.projectRef} characters`));
+  assert.match(check, new RegExp(`\`request_round\` has 1 to ${LIMITS.round} characters`));
+  let longestKey = 0;
+  for (const form of KEY_FORMS) {
+    const key = fill(form, longest);
+    assert.match(key, AGENT_RUN_START_KEY_RE, `${form} at its largest is a valid start key (${key.length} characters)`);
+    assert.ok(key.length <= MAX_KEY, `${form} at its largest has ${key.length} characters`);
+    longestKey = Math.max(longestKey, key.length);
+  }
+  assert.ok(longestKey > 150, "the check measures the key that comes closest to the limit");
+  // The limit is what keeps the keys valid: a reference of 160 characters would break the longest key.
+  const tooLong = KEY_FORMS.map((form) => fill(form, { ...longest, "<project_ref>": "p".repeat(160) }));
+  assert.ok(tooLong.some((key) => key.length > MAX_KEY), "a 160-character reference would not fit");
 });
 
 test("a request key cannot equal the key of a task: a task id holds no colon and no slash", () => {
@@ -185,9 +220,18 @@ test("a request key cannot equal the key of a task: a task id holds no colon and
   const TASK_ID_RE = /^[A-Za-z0-9._-]+$/; // the grammar of a task id (the tool agent's set-up check)
   for (const form of KEY_FORMS.slice(1)) {
     const afterReference = form.slice("<project_ref>/".length);
-    const sample = afterReference.replaceAll("<task_id>", "legal-2").replaceAll("<run_id>", "r1").replaceAll("<round>", "1").replaceAll("<event>", "started");
+    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1", "<as_of>": "2026-12-22", "<event>": "started" });
     assert.ok(!TASK_ID_RE.test(sample), `${form} cannot be a task id (${sample})`);
   }
+});
+
+test("two work tasks of one approval get a comment key each", () => {
+  const form = "<project_ref>/request:comment:<task_id>:<event>:<work_task_id>";
+  const keyFor = (work) => fill(form, { "<project_ref>": "acme", "<task_id>": "legal", "<event>": "revised", "<work_task_id>": work });
+  assert.notEqual(keyFor("blog"), keyFor("faq"));
+  const rejections = section("## Rejections");
+  assert.match(rejections, /Two tasks of one approval are two sends and two comments, each under its own key/);
+  assert.ok((rejections.match(/the key of the second comment form, which names `W`/g) ?? []).length === 2);
 });
 
 test("every run start of a recipe names its key", () => {
@@ -240,10 +284,11 @@ test("the skill states the request vocabulary of the tool agent, and only its in
     [...requests.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]),
   );
   for (const name of TOOL_AGENT_REQUEST_INPUTS) assert.ok(members.has(name), `${name} is in the vocabulary`);
-  for (const value of ["set_up", "comment", "close"]) assert.ok(requests.includes("`" + value + "`"), `request ${value}`);
+  for (const value of TOOL_AGENT_REQUESTS) assert.ok(requests.includes("`" + value + "`"), `request ${value}`);
+  for (const outcome of TOOL_AGENT_OUTCOMES) assert.ok(requests.includes("`" + outcome + "`"), `outcome ${outcome}`);
   for (const answer of ["outcome", "items", "summary"]) assert.ok(requests.includes("`" + answer + "`"), `answer ${answer}`);
   // Every snake_case member the section names is an input of the tool agent or one of its answers.
-  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "set_up", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn"]);
+  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn"]);
   for (const name of members) assert.ok(allowed.has(name), `${name} is not part of the tool agent's vocabulary`);
 });
 
@@ -259,4 +304,62 @@ test("the skill reports refusals and failed runs and never retries them", () => 
   assert.match(rules, /Do not try again with other arguments, another key or another agent/);
   assert.match(rules, /Never invent a work item, a status, an assignee or a run id/);
   assert.match(section("### TICK"), /Do not start the agent again/);
+});
+
+test("the skill checks the template and the inputs before a phase asks any agent for anything", () => {
+  const check = section("## Check before you start");
+  assert.match(check, /before they ask any agent for anything/);
+  assert.match(check, /`truncated` is not true/);
+  assert.match(check, /`formatVersion` is exactly `cinatra\.ai\/project-template@1`/);
+  assert.match(check, /`tasks` list is not empty/);
+  assert.match(check, /Every entry of a `dependsOn` list is the id of a task of the template/);
+  assert.match(check, /YYYY-MM-DD/);
+  // READ PROJECT does the check as its first step, before its first run start.
+  const read = section("### READ PROJECT");
+  assert.ok(read.indexOf("Check before you start") >= 0);
+  assert.ok(read.indexOf("Check before you start") < read.indexOf("`agent_run`"), "the check comes before the first run start");
+  assert.match(read, /the project status is `refused`, `items` is `\[\]`, the note names the reason, and you stop/);
+  assert.match(section("### TICK"), /Do the check of the Check before you start section\. When it fails, return the status `refused`/);
+});
+
+test("the flow gives READ PROJECT the template it must check, and the day it reads for", () => {
+  const inputs = nodes.read_project.inputs.map((i) => i.title).sort();
+  assert.deepEqual(inputs, ["anchor_date", "as_of", "assignees", "project_ref", "request_round", "template_artifact_id", "template_text", "tool_agent", "truncated"]);
+  for (const [from, output, input] of [["read_template", "text", "template_text"], ["read_template", "truncated", "truncated"], ["start", "as_of", "as_of"]]) {
+    assert.ok(oas.data_flow_connections.some((e) => e.source_node.$component_ref === from && e.source_output === output
+      && e.destination_node.$component_ref === "read_project" && e.destination_input === input), `${from}.${output} -> read_project.${input}`);
+  }
+});
+
+test("the project is read through the read request, once per day and round, never through a second set-up", () => {
+  const read = section("### READ PROJECT");
+  assert.equal((read.match(/request:set_up/g) ?? []).length, 1, "the set-up is asked once");
+  assert.match(read, /`<project_ref>\/request:read:<as_of>:<round>`/);
+  assert.match(read, /members of the read request/);
+  assert.match(read, /with the outcome `read` in place of `set_up`/);
+  assert.match(read, /found again by the next run of the same day and never started twice/);
+  assert.match(read, /at most eight reads in all/);
+  const requests = section("## What you ask the tool agent");
+  assert.match(requests, /read the work items \| `request` set to `read`, `project_ref`/);
+  assert.match(requests, /A read creates and changes nothing and waits for nobody/);
+});
+
+test("a completed request run is not called done before its outcome is read", () => {
+  assert.match(section("## What you ask the tool agent"), /A run can be `completed` and still carry the outcome `refused` or `failed`: always read the `outcome` of a completed run/);
+  const tick = section("### TICK");
+  assert.match(tick, /the run is `completed`: read its `outcome` with `agent_run_get`/);
+  assert.match(tick, /`commented` or `closed` means it was done/);
+  assert.match(tick, /`refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close`/);
+  assert.match(tick, /A close that was not done leaves the work item open/);
+  assert.match(tick, /the run is `failed` or `stopped` \(a declined write ends its run\)/);
+  assert.match(tick, /Never start a request that was not done again under another key/);
+  assert.match(tick, /\\"outcome\\":\\"<refused \| failed \| empty>\\"/);
+});
+
+test("done is true only when nothing waits and no approval is rejected", () => {
+  const tick = section("### TICK");
+  assert.match(tick, /Set `done` to true only when all of these hold/);
+  assert.match(tick, /no approval is rejected \(a `cancelled` approval is a rejection and never counts as done\)/);
+  assert.match(tick, /`started`, `requested`, `waitingOnHuman`, `sentBack` and `failed` are all empty/);
+  assert.match(tick, /<true or false, by step 6>/);
 });

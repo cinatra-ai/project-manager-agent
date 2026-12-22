@@ -21,7 +21,7 @@ function unresolvedVisibleInputs(candidate) {
 test("the flow takes the project, its template, the dates and the tool agent", () => {
   assert.deepEqual(
     flow.inputs.map((input) => input.title),
-    ["project_ref", "template_artifact_id", "anchor_date", "as_of", "tool_agent", "assignees", "set_up_round", "cinatra_run_id"],
+    ["project_ref", "template_artifact_id", "anchor_date", "as_of", "tool_agent", "assignees", "request_round", "cinatra_run_id"],
   );
 });
 
@@ -70,16 +70,22 @@ test("assignees uses blank as no assignees, not as an invented member", () => {
   assert.ok(unresolvedVisibleInputs(missing).includes("assignees"));
 });
 
-test("set_up_round starts at 1 and lets a person ask for a new set-up", () => {
-  assert.ok(!start.metadata.cinatra.required.includes("set_up_round"));
-  const input = inputOf("set_up_round");
+test("request_round starts at 1 and lets a person ask the tool agent afresh", () => {
+  assert.ok(!start.metadata.cinatra.required.includes("request_round"));
+  const input = inputOf("request_round");
   assert.equal(input.default, "1");
   assert.match(input.description, /declined/);
-  // The round is part of a start key, so it must follow the key grammar's characters.
-  assert.match(input.default, /^[A-Za-z0-9._:/-]{1,20}$/);
+  assert.match(input.description, /same day/);
+  assert.match(input.description, /1 to 10 letters or digits/);
+  // The round is part of a start key, so it follows the check of the skill: letters and digits, up to 10.
+  assert.match(input.default, /^[A-Za-z0-9]{1,10}$/);
   const missing = structuredClone(flow);
-  delete missing.inputs.find((entry) => entry.title === "set_up_round").default;
-  assert.ok(unresolvedVisibleInputs(missing).includes("set_up_round"));
+  delete missing.inputs.find((entry) => entry.title === "request_round").default;
+  assert.ok(unresolvedVisibleInputs(missing).includes("request_round"));
+});
+
+test("the project reference states the length that keeps every start key within the limit", () => {
+  assert.match(inputOf("project_ref").description, /1 to 64 characters/);
 });
 
 test("the run id is a hidden input with a default, as the platform supplies it", () => {
