@@ -1,8 +1,8 @@
 {
   "name": "@cinatra-ai/project-manager-agent",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "license": "Apache-2.0",
-  "description": "Generic project-manager agent: instantiates a typed project template into the configured PM work store and ticks it to completion.",
+  "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. It asks the agent of the project tool for every change and starts the agent of each task once, with the task text as its brief.",
   "type": "module",
   "scripts": {
     "test": "node tests/run-all.mjs"
@@ -15,10 +15,21 @@
     "apiVersion": "cinatra.ai/v1",
     "kind": "agent",
     "displayName": "Project Manager",
-    "dependencies": [],
+    "dependencies": [
+      {
+        "packageName": "@cinatra-ai/project-template-artifacts",
+        "edgeType": "runtime",
+        "versionConstraint": {
+          "kind": "semver-range",
+          "range": "^0.1.0"
+        },
+        "requirement": "required",
+        "kind": "artifact"
+      }
+    ],
     "consumes": [
       {
-        "primitive": "pm-work-store",
+        "primitive": "artifact_content_read",
         "requirement": "required"
       }
     ]

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 const flow = JSON.parse(readFileSync(new URL("../cinatra/oas.json", import.meta.url), "utf8"));
 const start = flow.$referenced_components[flow.start_node.$component_ref];
 const hasDefault = (input) => Object.hasOwn(input, "default");
+const inputOf = (title) => flow.inputs.find((item) => item.title === title);
 
 // The install rule reads Flow defaults and the StartNode's required/hidden lists.
 // Keep this package's declarations ready for that rule without importing the host.
@@ -16,6 +17,13 @@ function unresolvedVisibleInputs(candidate) {
       && !required.includes(input.title) && !hasDefault(input))
     .map((input) => input.title);
 }
+
+test("the flow takes the project, its template, the dates and the tool agent", () => {
+  assert.deepEqual(
+    flow.inputs.map((input) => input.title),
+    ["project_ref", "template_artifact_id", "anchor_date", "as_of", "tool_agent", "assignees", "set_up_round", "cinatra_run_id"],
+  );
+});
 
 test("every visible start input has a default or a required declaration", () => {
   assert.deepEqual(unresolvedVisibleInputs(flow), []);
@@ -31,7 +39,7 @@ test("every visible start input has a default or a required declaration", () => 
 
 test("as_of is an explicit required date with no implicit runtime date", () => {
   assert.ok(start.metadata.cinatra.required.includes("as_of"));
-  const input = flow.inputs.find((item) => item.title === "as_of");
+  const input = inputOf("as_of");
   assert.equal(hasDefault(input), false);
   assert.match(input.description, /YYYY-MM-DD/);
   assert.match(input.description, /date.*ready/i);
@@ -41,27 +49,47 @@ test("as_of is an explicit required date with no implicit runtime date", () => {
   assert.ok(unresolvedVisibleInputs(missing).includes("as_of"));
 });
 
-for (const [title, argument] of [["configured_provider_id", "configuredProviderId"], ["project_id", "projectId"]]) {
-  test(`${title} uses blank as omission, not as an invented machine identifier`, () => {
-    assert.ok(!start.metadata.cinatra.required.includes(title));
-    const input = flow.inputs.find((item) => item.title === title);
-    assert.equal(input.default, "");
-    assert.match(input.description, /Leave blank/);
-    const prompt = flow.$referenced_components.instantiate.data.user;
-    assert.ok(prompt.includes(`${argument}: {{ ${title} }} (omit the argument when blank)`));
-    const edge = flow.data_flow_connections.find((entry) =>
-      entry.destination_node.$component_ref === "instantiate" && entry.destination_input === title);
-    assert.equal(edge.source_node.$component_ref, "start");
-    assert.equal(edge.source_output, title);
-    const missing = structuredClone(flow);
-    delete missing.inputs.find((entry) => entry.title === title).default;
-    assert.ok(unresolvedVisibleInputs(missing).includes(title));
-  });
-}
+test("the project, the template, the anchor date and the tool agent stay required without defaults", () => {
+  for (const title of ["project_ref", "template_artifact_id", "anchor_date", "tool_agent"]) {
+    assert.ok(start.metadata.cinatra.required.includes(title), `${title} is required`);
+    assert.equal(hasDefault(inputOf(title)), false, `${title} has no default`);
+    assert.ok(inputOf(title).description, `${title} explains itself to the person who starts the run`);
+  }
+  assert.match(inputOf("anchor_date").description, /YYYY-MM-DD/);
+  assert.match(inputOf("tool_agent").description, /package name/i);
+});
 
-test("the original project identity, template and anchor date remain required without defaults", () => {
-  for (const title of ["project_ref", "template_package", "anchor_date"]) {
-    assert.ok(start.metadata.cinatra.required.includes(title));
-    assert.equal(hasDefault(flow.inputs.find((input) => input.title === title)), false);
+test("assignees uses blank as no assignees, not as an invented member", () => {
+  assert.ok(!start.metadata.cinatra.required.includes("assignees"));
+  const input = inputOf("assignees");
+  assert.equal(input.default, "");
+  assert.match(input.description, /role=/);
+  assert.match(input.description, /Leave blank/);
+  const missing = structuredClone(flow);
+  delete missing.inputs.find((entry) => entry.title === "assignees").default;
+  assert.ok(unresolvedVisibleInputs(missing).includes("assignees"));
+});
+
+test("set_up_round starts at 1 and lets a person ask for a new set-up", () => {
+  assert.ok(!start.metadata.cinatra.required.includes("set_up_round"));
+  const input = inputOf("set_up_round");
+  assert.equal(input.default, "1");
+  assert.match(input.description, /declined/);
+  // The round is part of a start key, so it must follow the key grammar's characters.
+  assert.match(input.default, /^[A-Za-z0-9._:/-]{1,20}$/);
+  const missing = structuredClone(flow);
+  delete missing.inputs.find((entry) => entry.title === "set_up_round").default;
+  assert.ok(unresolvedVisibleInputs(missing).includes("set_up_round"));
+});
+
+test("the run id is a hidden input with a default, as the platform supplies it", () => {
+  assert.deepEqual(start.metadata.cinatra.hidden, ["cinatra_run_id"]);
+  assert.equal(inputOf("cinatra_run_id").default, "");
+});
+
+test("the inputs of the retired host project tools are gone", () => {
+  const titles = flow.inputs.map((input) => input.title);
+  for (const gone of ["template_package", "configured_provider_id", "project_id"]) {
+    assert.ok(!titles.includes(gone), `${gone} is no input of the flow`);
   }
 });

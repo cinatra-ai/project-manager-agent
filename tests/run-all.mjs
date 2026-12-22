@@ -4,5 +4,5 @@
 // executes the imported suites and fails the process on any failure.
 import "./tick-shell-contract.test.mjs";
 import "./start-input-contract.test.mjs";
-import "./pm-seat-manifest.test.mjs";
+import "./manifest-contract.test.mjs";
 import "./templates-shape.test.mjs";

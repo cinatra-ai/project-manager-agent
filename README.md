@@ -1,16 +1,20 @@
 # Project Manager
 
-Generic project-manager agent: instantiates a typed project template into the configured PM work store and ticks it to completion. Given an installed project agent's validated typed template and an anchor date, it creates the work items in your PM tool, dispatches the worker agents bound to each task, and routes approval tasks to humans. It never synthesizes templates and never discovers workers at runtime — bindings come from the template.
+Generic project manager agent: it runs a project from a Cinatra project template item, with any project tool. It reads the template, asks the agent of your project tool to set the project up and to comment on and close work items, and starts the agent that does each task, once, with the task text as its brief. It follows due dates, dependencies and approval gates. People mark checkpoints done and decide approvals.
 
 ## Works with
 
-- Any installed connector that provides the `pm-work-store` capability (Plane today; further PM-tool connectors work unchanged)
-- Worker agents referenced by the project template's role-keyed bindings
+- Cinatra project template items, which hold the tasks of a project
+- The agent of your project tool, for example the Plane agent. It is the only agent that changes anything in the project tool, and it shows every write to a person first
+- The agents that the template names for its tasks
 
 ## Capabilities
 
-- Instantiates a typed project template into the configured PM work store, computing due dates back from the anchor date
-- Ticks the project to completion: dispatches the worker agent bound to each ready task once its dependency, schedule, and claim gates pass
-- Assigns approval tasks to humans and resumes downstream work when they are approved
-- Recovers from a crashed tick idempotently — the dispatch ledger re-converges on the same child run instead of duplicating it
-- Selects the PM work-store provider once at project instantiation (configured provider wins; auto-pick only when exactly one is installed; fails closed on none or several)
+- Read a project template item: its tasks, due days, dependencies, approval gates and the agent that does each task
+- Ask the agent of the project tool to set the project up, and to report the work items of the project as the tool holds them now
+- Start the agent of each ready task once, with the task title and body as its brief; asking again never starts a second run
+- Start a task only when its dependencies are done and its start date has come, and list overdue work
+- Ask the agent of the project tool to comment on a work item and to close it when the agent of the task has finished
+- Leave checkpoints to people: a person marks a checkpoint done, and a person decides an approval
+- Send the work of a rejected approval back to its agent for revision, once
+- Report refusals and failed runs as they are, without trying again with other arguments
