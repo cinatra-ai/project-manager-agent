@@ -6,3 +6,4 @@ import "./tick-shell-contract.test.mjs";
 import "./start-input-contract.test.mjs";
 import "./manifest-contract.test.mjs";
 import "./templates-shape.test.mjs";
+import "./project-binding.test.mjs";

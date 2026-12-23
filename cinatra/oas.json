@@ -77,6 +77,18 @@
       "$component_ref": "read_template"
     },
     {
+      "$component_ref": "bind_project"
+    },
+    {
+      "$component_ref": "bind_check"
+    },
+    {
+      "$component_ref": "bind_gate"
+    },
+    {
+      "$component_ref": "bind_refused"
+    },
+    {
       "$component_ref": "read_project"
     },
     {
@@ -99,12 +111,64 @@
     },
     {
       "component_type": "ControlFlowEdge",
-      "name": "read_template_to_read_project",
+      "name": "read_template_to_bind_project",
       "from_node": {
         "$component_ref": "read_template"
       },
       "to_node": {
+        "$component_ref": "bind_project"
+      }
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "bind_project_to_bind_check",
+      "from_node": {
+        "$component_ref": "bind_project"
+      },
+      "to_node": {
+        "$component_ref": "bind_check"
+      }
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "bind_check_to_bind_gate",
+      "from_node": {
+        "$component_ref": "bind_check"
+      },
+      "to_node": {
+        "$component_ref": "bind_gate"
+      }
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "bind_gate_ok_to_read_project",
+      "from_node": {
+        "$component_ref": "bind_gate"
+      },
+      "to_node": {
         "$component_ref": "read_project"
+      },
+      "from_branch": "ok"
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "bind_gate_default_to_bind_refused",
+      "from_node": {
+        "$component_ref": "bind_gate"
+      },
+      "to_node": {
+        "$component_ref": "bind_refused"
+      },
+      "from_branch": "default"
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "bind_refused_to_end",
+      "from_node": {
+        "$component_ref": "bind_refused"
+      },
+      "to_node": {
+        "$component_ref": "end"
       }
     },
     {
@@ -368,6 +432,150 @@
         "$component_ref": "end"
       },
       "destination_input": "result"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_project_ref_to_bind_project_project_ref",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "project_ref",
+      "destination_node": {
+        "$component_ref": "bind_project"
+      },
+      "destination_input": "project_ref"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_project_ref_to_bind_check_project_ref",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "project_ref",
+      "destination_node": {
+        "$component_ref": "bind_check"
+      },
+      "destination_input": "project_ref"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_template_artifact_id_to_bind_project_template_artifact_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "template_artifact_id",
+      "destination_node": {
+        "$component_ref": "bind_project"
+      },
+      "destination_input": "template_artifact_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_template_artifact_id_to_bind_check_template_artifact_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "template_artifact_id",
+      "destination_node": {
+        "$component_ref": "bind_check"
+      },
+      "destination_input": "template_artifact_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_tool_agent_to_bind_project_tool_agent",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "tool_agent",
+      "destination_node": {
+        "$component_ref": "bind_project"
+      },
+      "destination_input": "tool_agent"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_tool_agent_to_bind_check_tool_agent",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "tool_agent",
+      "destination_node": {
+        "$component_ref": "bind_check"
+      },
+      "destination_input": "tool_agent"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "bind_project_isNew_to_bind_check_isNew",
+      "source_node": {
+        "$component_ref": "bind_project"
+      },
+      "source_output": "isNew",
+      "destination_node": {
+        "$component_ref": "bind_check"
+      },
+      "destination_input": "isNew"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "bind_project_data_to_bind_check_data",
+      "source_node": {
+        "$component_ref": "bind_project"
+      },
+      "source_output": "data",
+      "destination_node": {
+        "$component_ref": "bind_check"
+      },
+      "destination_input": "data"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "bind_check_output_to_bind_gate_check",
+      "source_node": {
+        "$component_ref": "bind_check"
+      },
+      "source_output": "output",
+      "destination_node": {
+        "$component_ref": "bind_gate"
+      },
+      "destination_input": "check"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "bind_check_output_to_bind_refused_sentence",
+      "source_node": {
+        "$component_ref": "bind_check"
+      },
+      "source_output": "output",
+      "destination_node": {
+        "$component_ref": "bind_refused"
+      },
+      "destination_input": "sentence"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_cinatra_run_id_to_bind_project_cinatra_run_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "cinatra_run_id",
+      "destination_node": {
+        "$component_ref": "bind_project"
+      },
+      "destination_input": "cinatra_run_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_cinatra_run_id_to_bind_refused_cinatra_run_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "cinatra_run_id",
+      "destination_node": {
+        "$component_ref": "bind_refused"
+      },
+      "destination_input": "cinatra_run_id"
     }
   ],
   "$referenced_components": {
@@ -484,6 +692,178 @@
           "publishes": false,
           "description": "Reads the text of the project template item through the host's content read (artifact_content_read), bound to the project template type and admitted by this package's declared @cinatra-ai/project-template-artifacts edge. It writes nothing. A failure of the read stops the run with the read's own error, before any model step runs.",
           "packageName": "@cinatra-ai/project-manager-agent"
+        }
+      }
+    },
+    "bind_project": {
+      "component_type": "ApiNode",
+      "id": "bind_project",
+      "name": "Save the project binding if it is absent",
+      "url": "{{CINATRA_BASE_URL}}/api/agents/passthrough",
+      "http_method": "POST",
+      "data": {
+        "tool": "objects_save",
+        "input": {
+          "typeHint": "@cinatra-ai/project-template-artifacts:project-binding",
+          "ifAbsent": true,
+          "rawData": {
+            "externalId": "project-binding:{{ project_ref }}",
+            "projectRef": "{{ project_ref }}",
+            "templateArtifactId": "{{ template_artifact_id }}",
+            "toolAgent": "{{ tool_agent }}",
+            "projectManager": "@cinatra-ai/project-manager-agent"
+          }
+        },
+        "agent_run_id": "{{ cinatra_run_id }}"
+      },
+      "inputs": [
+        {
+          "title": "project_ref",
+          "type": "string"
+        },
+        {
+          "title": "template_artifact_id",
+          "type": "string"
+        },
+        {
+          "title": "tool_agent",
+          "type": "string"
+        },
+        {
+          "title": "cinatra_run_id",
+          "type": "string",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "title": "isNew",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "title": "data",
+          "type": "object",
+          "default": {}
+        }
+      ],
+      "metadata": {
+        "cinatra": {
+          "riskClass": "write",
+          "requiresApproval": false,
+          "publishes": false,
+          "packageName": "@cinatra-ai/project-manager-agent",
+          "description": "Saves the project binding record (@cinatra-ai/project-template-artifacts:project-binding, identity project-binding:<project_ref>) through the host's objects_save with ifAbsent, without a model and before any tool agent is asked. The first run of a project reference writes it: the template item, the tool agent and this project manager. A later run writes nothing and gets the stored record back (isNew false); of two runs at the same moment exactly one writes. Nothing is written outside Cinatra."
+        }
+      }
+    },
+    "bind_check": {
+      "component_type": "PluginTemplateNode",
+      "id": "bind_check",
+      "name": "Compare the project binding",
+      "metadata": {
+        "cinatra": {
+          "publishes": false
+        }
+      },
+      "inputs": [
+        {
+          "title": "isNew",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "title": "data",
+          "type": "object",
+          "default": {}
+        },
+        {
+          "title": "project_ref",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "title": "template_artifact_id",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "title": "tool_agent",
+          "type": "string",
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "title": "output",
+          "type": "string"
+        }
+      ],
+      "branches": [
+        "next"
+      ],
+      "input_mapping": {},
+      "output_mapping": {},
+      "template": "{#- pyagentspec-input-hint: {{ isNew }} {{ data }} {{ project_ref }} {{ template_artifact_id }} {{ tool_agent }} -#}{%- if isNew -%}ok{%- elif data.projectRef == project_ref and data.templateArtifactId == template_artifact_id and data.toolAgent == tool_agent and data.projectManager == \"@cinatra-ai/project-manager-agent\" -%}ok{%- else -%}The project {{ project_ref }} is bound to the template item {{ data.templateArtifactId }}, the tool agent {{ data.toolAgent }} and the project manager {{ data.projectManager }}; it never moves to another one.{%- endif -%}",
+      "component_plugin_name": "NodesPlugin",
+      "component_plugin_version": "26.1.0"
+    },
+    "bind_gate": {
+      "component_type": "BranchingNode",
+      "id": "bind_gate",
+      "name": "Run the project, or refuse",
+      "metadata": {
+        "cinatra": {
+          "purpose": "run-only-on-the-project-binding"
+        }
+      },
+      "inputs": [
+        {
+          "title": "check",
+          "type": "string"
+        }
+      ],
+      "outputs": [],
+      "branches": [
+        "default",
+        "ok"
+      ],
+      "mapping": {
+        "ok": "ok"
+      }
+    },
+    "bind_refused": {
+      "component_type": "ApiNode",
+      "id": "bind_refused",
+      "name": "Refuse a run bound to another project",
+      "url": "{{CINATRA_BASE_URL}}/api/agents/passthrough",
+      "http_method": "POST",
+      "data": {
+        "tool": "run_refuse",
+        "input": {
+          "sentence": "{{ sentence }}"
+        },
+        "agent_run_id": "{{ cinatra_run_id }}"
+      },
+      "inputs": [
+        {
+          "title": "sentence",
+          "type": "string"
+        },
+        {
+          "title": "cinatra_run_id",
+          "type": "string",
+          "default": ""
+        }
+      ],
+      "outputs": [],
+      "metadata": {
+        "cinatra": {
+          "riskClass": "read_only",
+          "requiresApproval": false,
+          "publishes": false,
+          "packageName": "@cinatra-ai/project-manager-agent",
+          "description": "Fails the run with the binding check's one sentence through the host's stated refusal (run_refuse), when the stored project binding names another template item, tool agent or project manager. It reads and writes nothing; no tool agent is asked."
         }
       }
     },

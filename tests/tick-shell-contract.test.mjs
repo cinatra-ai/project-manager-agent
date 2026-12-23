@@ -59,11 +59,11 @@ const section = (heading) => {
 
 // --- the flow ---------------------------------------------------------------
 
-test("the flow is start -> read_template -> read_project -> tick -> end", () => {
-  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "read_project", "tick", "end"]);
+test("the flow is start -> read_template -> the binding -> read_project -> tick -> end", () => {
+  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
   assert.deepEqual(
     oas.control_flow_connections.map((e) => `${e.from_node.$component_ref}->${e.to_node.$component_ref}`),
-    ["start->read_template", "read_template->read_project", "read_project->tick", "tick->end"],
+    ["start->read_template", "read_template->bind_project", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
   );
   assert.deepEqual(oas.outputs, [{ title: "result", type: "string" }]);
 });

@@ -1,0 +1,182 @@
+// The project binding (cinatra#6285). A project stays on the template item, the
+// tool agent and the project manager it was first set up with. Before it asks
+// any tool agent, every run saves the project binding record
+// (`@cinatra-ai/project-template-artifacts:project-binding`) ONLY IF ABSENT:
+// the first run of a project reference writes it; every later run gets the
+// stored record back unchanged (`isNew: false`), and of two runs at the same
+// moment exactly one writes. A step without a model then compares the stored
+// binding with the run's own and, on any difference, fails the run with one
+// plain sentence (`run_refuse`). Core keeps no project state.
+//
+// MIRROR NOTE: the stated refusal's bounds (one line, at most 400 characters)
+// restate EXTENSION_TOOL_REFUSAL_SENTENCE_MAX and moduleRefusalSentenceIssue in
+// src/lib/extension-tool-dispatch.ts of the application.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const flow = JSON.parse(readFileSync(new URL("../cinatra/oas.json", import.meta.url), "utf8"));
+const skill = readFileSync(new URL("../skills/project-manager-agent/SKILL.md", import.meta.url), "utf8");
+const nodes = flow.$referenced_components;
+const BINDING_TYPE = "@cinatra-ai/project-template-artifacts:project-binding";
+const PM = "@cinatra-ai/project-manager-agent";
+const PASSTHROUGH = "{{CINATRA_BASE_URL}}/api/agents/passthrough";
+const SENTENCE_MAX = 400;
+
+const toStep = (from, branch) =>
+  flow.control_flow_connections
+    .filter((e) => e.from_node.$component_ref === from && (branch === undefined || e.from_branch === branch))
+    .map((e) => e.to_node.$component_ref);
+const fed = (from, output, to, input) => flow.data_flow_connections.some(
+  (e) => e.source_node.$component_ref === from && e.source_output === output
+    && e.destination_node.$component_ref === to && e.destination_input === input,
+);
+
+// --- an evaluator for the check's template ------------------------------------
+// It evaluates the constructs the check uses (if/elif/else, `==`, `and`, output)
+// and refuses any other, so a template that grows one fails loudly here.
+function renderTemplate(source, vars) {
+  const tokens = [];
+  const re = /\{#[\s\S]*?#\}|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
+  let last = 0;
+  for (const m of source.matchAll(re)) {
+    if (m.index > last) tokens.push({ kind: "text", value: source.slice(last, m.index) });
+    tokens.push({ kind: m[0][1] === "#" ? "comment" : m[0][1] === "{" ? "output" : "tag", raw: m[0] });
+    last = m.index + m[0].length;
+  }
+  if (last < source.length) tokens.push({ kind: "text", value: source.slice(last) });
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    if (t.kind === "text") continue;
+    if (/^\{[%{#]-/.test(t.raw) && tokens[i - 1]?.kind === "text") tokens[i - 1].value = tokens[i - 1].value.trimEnd();
+    if (/-[%}#]\}$/.test(t.raw) && tokens[i + 1]?.kind === "text") tokens[i + 1].value = tokens[i + 1].value.trimStart();
+  }
+  const inner = (raw) => raw.slice(2, -2).replace(/^-/, "").replace(/-$/, "").trim();
+  const toJs = (expr) => {
+    const js = expr.trim().replace(/\band\b/g, "&&").replace(/==/g, "===");
+    if (/[|~]|\bor\b|\bnot\b/.test(js.replace(/"[^"]*"/g, '""'))) throw new Error(`unsupported template construct: ${expr}`);
+    return js;
+  };
+  const evaluate = (expr) => new Function("scope", `with (scope) { return (${toJs(expr)}); }`)(vars);
+  let out = "";
+  function run(from, to) {
+    for (let i = from; i < to;) {
+      const t = tokens[i];
+      if (t.kind === "text") { out += t.value; i += 1; continue; }
+      if (t.kind === "comment") { i += 1; continue; }
+      if (t.kind === "output") { out += String(evaluate(inner(t.raw)) ?? ""); i += 1; continue; }
+      const tag = inner(t.raw);
+      if (!tag.startsWith("if ")) throw new Error(`unsupported tag: ${tag}`);
+      let end = -1;
+      const parts = [{ cond: tag.slice(3), from: i + 1 }];
+      for (let j = i + 1, depth = 0; j < tokens.length; j += 1) {
+        if (tokens[j].kind !== "tag") continue;
+        const word = inner(tokens[j].raw).split(/\s+/)[0];
+        if (word === "if") depth += 1;
+        else if (word === "endif") { if (depth === 0) { end = j; break; } depth -= 1; }
+        else if (depth === 0 && word === "elif") { parts.at(-1).to = j; parts.push({ cond: inner(tokens[j].raw).slice(5), from: j + 1 }); }
+        else if (depth === 0 && word === "else") { parts.at(-1).to = j; parts.push({ cond: null, from: j + 1 }); }
+      }
+      assert.ok(end > i, "the if block is closed");
+      parts.at(-1).to = end;
+      const taken = parts.find((part) => part.cond === null || evaluate(part.cond));
+      if (taken) run(taken.from, taken.to);
+      i = end + 1;
+    }
+  }
+  run(0, tokens.length);
+  return out;
+}
+
+const runOf = { project_ref: "acme-launch", template_artifact_id: "tmpl-1", tool_agent: "@cinatra-ai/plane-agent" };
+const stored = { externalId: "project-binding:acme-launch", projectRef: "acme-launch", templateArtifactId: "tmpl-1", toolAgent: "@cinatra-ai/plane-agent", projectManager: PM };
+const check = (isNew, data, run = runOf) => renderTemplate(nodes.bind_check.template, { ...run, isNew, data });
+
+test("the binding comes after the template read and before any tool agent is asked", () => {
+  assert.deepEqual(toStep("read_template"), ["bind_project"]);
+  assert.deepEqual(toStep("bind_project"), ["bind_check"]);
+  assert.deepEqual(toStep("bind_check"), ["bind_gate"]);
+  assert.deepEqual(nodes.bind_gate.mapping, { ok: "ok" });
+  assert.deepEqual(toStep("bind_gate", "ok"), ["read_project"]);
+  assert.deepEqual(toStep("bind_gate", "default"), ["bind_refused"]);
+  const into = flow.control_flow_connections.filter((e) => e.to_node.$component_ref === "read_project");
+  assert.deepEqual(into.map((e) => e.from_node.$component_ref), ["bind_gate"], "read_project has no other way in");
+});
+
+test("every run saves the binding record only if it is absent, without a model", () => {
+  const step = nodes.bind_project;
+  assert.equal(step.component_type, "ApiNode");
+  assert.equal(step.url, PASSTHROUGH);
+  assert.equal(step.data.tool, "objects_save");
+  assert.deepEqual(step.data.input, {
+    typeHint: BINDING_TYPE,
+    ifAbsent: true,
+    rawData: {
+      externalId: "project-binding:{{ project_ref }}",
+      projectRef: "{{ project_ref }}",
+      templateArtifactId: "{{ template_artifact_id }}",
+      toolAgent: "{{ tool_agent }}",
+      projectManager: PM,
+    },
+  });
+  assert.equal(step.data.agent_run_id, "{{ cinatra_run_id }}");
+  assert.equal(step.data.result_input_passthrough, undefined, "the answer is the stored record, not an echo of the input");
+  assert.equal(step.metadata.cinatra.riskClass, "write");
+  assert.equal(step.metadata.cinatra.publishes, false);
+  assert.deepEqual(step.outputs.map((o) => o.title), ["isNew", "data"]);
+  assert.deepEqual(step.outputs.find((o) => o.title === "data").default, {}, "a first save answers no data");
+  for (const input of ["project_ref", "template_artifact_id", "tool_agent"]) {
+    assert.ok(fed("start", input, "bind_project", input), `start ${input} -> bind_project`);
+  }
+});
+
+test("the check passes the first save and a stored binding that equals the run's own", () => {
+  assert.equal(check(true, {}), "ok");
+  assert.equal(check(false, stored), "ok");
+  for (const output of ["isNew", "data"]) assert.ok(fed("bind_project", output, "bind_check", output), `${output} -> bind_check`);
+  for (const input of ["project_ref", "template_artifact_id", "tool_agent"]) {
+    assert.ok(fed("start", input, "bind_check", input), `start ${input} -> bind_check`);
+  }
+  assert.ok(fed("bind_check", "output", "bind_gate", "check"));
+});
+
+test("the check refuses another template item, tool agent, project manager or project in one plain sentence", () => {
+  for (const [what, data] of [
+    ["template item", { ...stored, templateArtifactId: "tmpl-2" }],
+    ["tool agent", { ...stored, toolAgent: "@cinatra-ai/jira-agent" }],
+    ["project manager", { ...stored, projectManager: "@cinatra-ai/other-manager-agent" }],
+    ["project", { ...stored, projectRef: "acme-other" }],
+    ["record without its fields", {}],
+  ]) {
+    const sentence = check(false, data);
+    assert.notEqual(sentence, "ok", `another ${what} is refused`);
+    assert.match(sentence, /^The project acme-launch is bound to /, what);
+    assert.match(sentence, /; it never moves to another one\.$/, what);
+    assert.ok(!/[\r\n]/.test(sentence), "one line");
+  }
+});
+
+test("the refusal fits the bounds of a stated refusal at the largest values", () => {
+  const big = "x".repeat(64);
+  const sentence = check(false, { ...stored, projectRef: big, templateArtifactId: big, toolAgent: `@cinatra-ai/${"t".repeat(52)}`, projectManager: `@cinatra-ai/${"m".repeat(52)}` },
+    { project_ref: big, template_artifact_id: big, tool_agent: `@cinatra-ai/${"t".repeat(52)}` });
+  assert.ok(sentence.length <= SENTENCE_MAX, `${sentence.length} characters`);
+});
+
+test("a refused binding fails the run with the check's sentence, through the stated refusal", () => {
+  const step = nodes.bind_refused;
+  assert.equal(step.component_type, "ApiNode");
+  assert.equal(step.url, PASSTHROUGH);
+  assert.equal(step.data.tool, "run_refuse");
+  assert.deepEqual(step.data.input, { sentence: "{{ sentence }}" });
+  assert.ok(fed("bind_check", "output", "bind_refused", "sentence"));
+  assert.deepEqual(toStep("bind_refused"), ["end"]);
+});
+
+test("the skill states the binding, and that the project manager never gets past it", () => {
+  assert.match(skill, /## The project binding/);
+  assert.match(skill, /saves the project binding record only if it is absent/);
+  assert.match(skill, /refuses the run in one sentence before you are asked/);
+  assert.match(skill, /Never start a project again under another project reference to get past a binding: a person decides/);
+});

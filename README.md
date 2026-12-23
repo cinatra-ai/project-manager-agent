@@ -15,7 +15,7 @@ Generic project manager agent: it runs a project from a Cinatra project template
 - Ask the agent of the project tool to set the project up once, and to read the work items of the project as the tool holds them now, without creating or changing anything
 - Start the agent of each ready task once, with the task title and body as its brief, and only when that agent is installed and approved here; asking again never starts a second run
 - Start a task only when its dependencies are done, its start date has come and no person has claimed its work item, and list overdue work
-- Keep a project on the template item, the project tool and the project manager it was set up with: the agent of the project tool refuses a project that names another one
+- Keep a project on the template item, the project tool and the project manager it was set up with: before it asks any agent, it saves a project binding record (a Cinatra project template package record type) only if none exists for the project reference, and refuses a run whose template item, tool agent or project manager differs from the stored one, in one sentence. The agent of the project tool also refuses a project that names another one
 - Ask the agent of the project tool to comment on a work item and to close it when the agent of the task has finished, and read what became of each request before it counts it as done
 - Leave checkpoints to people: a person marks a checkpoint done, and a person decides an approval
 - Send the work of a rejected approval back to its agent for revision, once
