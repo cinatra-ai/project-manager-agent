@@ -31,11 +31,14 @@ const nodes = oas.$referenced_components;
 
 const AGENT_RUN_START_KEY_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
 const TOOL_AGENT_REQUEST_INPUTS = [
-  "request", "project_ref", "template_artifact_id", "anchor_date", "assignees", "item_key", "comment", "close_as",
+  "request", "project_ref", "template_artifact_id", "anchor_date", "project_manager", "assignees", "item_key", "comment", "close_as",
 ];
 const TOOL_AGENT_REQUESTS = ["set_up", "read", "comment", "close"];
 const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "closed", "refused", "failed"];
 const MODEL_STEP_TOOLS = ["agent_run", "agent_run_get"];
+// TICK also checks that the agent of a task is installed and approved before it starts it.
+const TICK_TOOLS = [...MODEL_STEP_TOOLS, "agent_list"];
+const TOOLS_OF = { read_project: MODEL_STEP_TOOLS, tick: TICK_TOOLS };
 
 const isModelStep = (node) => typeof node.url === "string" && node.url.endsWith("/api/llm-bridge");
 const apiNodes = Object.values(nodes).filter((node) => node.component_type === "ApiNode");
@@ -78,10 +81,10 @@ test("the template is read by a step without a model, through the host's artifac
   assert.equal(read.metadata.cinatra.tools, undefined);
 });
 
-test("exactly two model steps, and each is offered the run start and the run read and no other tool", () => {
+test("exactly two model steps: each is offered the run start and the run read, TICK the agent list too, and no other tool", () => {
   assert.deepEqual(modelSteps.map((n) => n.id), ["read_project", "tick"]);
   for (const step of modelSteps) {
-    assert.deepEqual(step.metadata.cinatra.tools, MODEL_STEP_TOOLS, `${step.id} tools`);
+    assert.deepEqual(step.metadata.cinatra.tools, TOOLS_OF[step.id], `${step.id} tools`);
     assert.equal(step.data.agent_id, "project-manager-agent");
     assert.ok(step.data.cinatra_llm?.preferredProvider, `${step.id} names its provider in the source`);
     assert.equal(step.metadata.cinatra.publishes, false);
@@ -267,15 +270,36 @@ test("the skill states the readiness rule: status, dependencies done, start date
   assert.match(rules, /`done`/);
   assert.match(rules, /`startDate`/);
   assert.match(rules, /A due date never starts a task/);
+  assert.match(rules, /its work item is not claimed: its `claimed` is not `true`/);
+  assert.match(section("### TICK"), /or the work item is claimed\): list the task in `blocked`/);
 });
 
-test("the skill documents the two tools, the answers of the run start, and no other tool", () => {
+test("the skill starts only a task agent that the template names and that is installed and approved", () => {
+  const rules = section("## Rules for every project");
+  assert.match(rules, /call `agent_list` with `packageName` set to `worker\.packageName` and `status` set to `published`/);
+  assert.match(rules, /When they hold none, or the call answers an error, start nothing for the task/);
+  const tick = section("### TICK");
+  assert.ok(tick.indexOf("check the agent with `agent_list`") >= 0);
+  assert.ok(tick.indexOf("check the agent with `agent_list`") < tick.indexOf("call `agent_run` for the agent of the task"), "the check comes before the start");
+  assert.match(section("## Rejections"), /check its agent with `agent_list` as rule 3 says/);
+});
+
+test("the skill keeps a project on one template item, one tool and one project manager", () => {
+  const requests = section("## What you ask the tool agent");
+  assert.match(requests, /`project_manager` set to `@cinatra-ai\/project-manager-agent`, and `assignees`/);
+  assert.match(requests, /`request` set to `read`, `project_ref`, `template_artifact_id`, `project_manager` set to `@cinatra-ai\/project-manager-agent`/);
+  assert.match(requests, /A project stays on one template item, one tool and one project manager/);
+  assert.match(requests, /You never set the project up again under another template item or another tool agent/);
+});
+
+test("the skill documents the three tools, the answers of the run start, and no other tool", () => {
   const tools = section("## Tools");
-  for (const tool of MODEL_STEP_TOOLS) assert.ok(tools.includes("`" + tool + "`"), `${tool} is documented`);
+  for (const tool of TICK_TOOLS) assert.ok(tools.includes("`" + tool + "`"), `${tool} is documented`);
   for (const word of ["idempotencyKey", "alreadyStarted", "requeued", "stepResults", "output_data"]) {
     assert.ok(tools.includes(word), `the tools section explains ${word}`);
   }
-  assert.match(tools, /You have two tools and no other/);
+  assert.match(tools, /You have three tools and no other/);
+  assert.match(tools, /the TICK phase is offered `agent_list` too/);
 });
 
 test("the skill states the request vocabulary of the tool agent, and only its inputs", () => {
@@ -288,7 +312,7 @@ test("the skill states the request vocabulary of the tool agent, and only its in
   for (const outcome of TOOL_AGENT_OUTCOMES) assert.ok(requests.includes("`" + outcome + "`"), `outcome ${outcome}`);
   for (const answer of ["outcome", "items", "summary"]) assert.ok(requests.includes("`" + answer + "`"), `answer ${answer}`);
   // Every snake_case member the section names is an input of the tool agent or one of its answers.
-  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn"]);
+  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn", "claimed"]);
   for (const name of members) assert.ok(allowed.has(name), `${name} is not part of the tool agent's vocabulary`);
 });
 
@@ -312,7 +336,16 @@ test("the skill checks the template and the inputs before a phase asks any agent
   assert.match(check, /`truncated` is not true/);
   assert.match(check, /`formatVersion` is exactly `cinatra\.ai\/project-template@1`/);
   assert.match(check, /`tasks` list is not empty/);
-  assert.match(check, /Every entry of a `dependsOn` list is the id of a task of the template/);
+  assert.match(check, /every `dependsOn` entry is the id of another task of the template, no task names itself or one task twice, and the dependencies form no cycle/);
+  // The whole project template contract, as the application enforced it at install.
+  for (const rule of [
+    /whose `id` is a stable token, whose `name` is a text that is not blank, whose `anchor\.id` is a stable token/,
+    /no two tasks share an id/,
+    /`dueOffsetDays` is not less than `startOffsetDays`/,
+    /two workers with the same `role` name the same `packageName` and the same `versionConstraint`/,
+    /an `approval` has an `id` that is a stable token/,
+    /no two entries of one task share an id/,
+  ]) assert.match(check, rule);
   assert.match(check, /YYYY-MM-DD/);
   // READ PROJECT does the check as its first step, before its first run start.
   const read = section("### READ PROJECT");

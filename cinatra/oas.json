@@ -633,9 +633,10 @@
           "phase": "tick",
           "tools": [
             "agent_run",
-            "agent_run_get"
+            "agent_run_get",
+            "agent_list"
           ],
-          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), starts the agent of each one through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items, reading the outcome of each finished request before it counts it as done. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
+          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), checks through the agent list tool that the agent of each one is installed and approved, starts it through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items, reading the outcome of each finished request before it counts it as done. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
         }
       }
     },
