@@ -93,8 +93,70 @@ const runOf = { project_ref: "acme-launch", template_artifact_id: "tmpl-1", tool
 const stored = { externalId: "project-binding:acme-launch", projectRef: "acme-launch", templateArtifactId: "tmpl-1", toolAgent: "@cinatra-ai/plane-agent", projectManager: PM };
 const check = (isNew, data, run = runOf) => renderTemplate(nodes.bind_check.template, { ...run, isNew, data });
 
-test("the binding comes after the template read and before any tool agent is asked", () => {
-  assert.deepEqual(toStep("read_template"), ["bind_project"]);
+// Every step reachable from one step.
+function reachableFrom(first) {
+  const seen = new Set();
+  const queue = [first];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    queue.push(...toStep(id));
+  }
+  return seen;
+}
+
+test("the template and input check runs before the binding, and its refusal ends the run", () => {
+  assert.deepEqual(toStep("read_template"), ["check_template"]);
+  assert.deepEqual(toStep("check_template"), ["check_gate"]);
+  assert.deepEqual(nodes.check_gate.mapping, { ok: "ok" });
+  assert.deepEqual(toStep("check_gate", "ok"), ["bind_project"]);
+  assert.deepEqual(toStep("check_gate", "default"), ["check_refused"]);
+  assert.deepEqual(toStep("check_refused"), ["end"]);
+  const refuse = nodes.check_refused;
+  assert.equal(refuse.url, PASSTHROUGH);
+  assert.equal(refuse.data.tool, "run_refuse");
+  assert.deepEqual(refuse.data.input, { sentence: "{{ sentence }}" });
+  assert.ok(fed("check_template", "check", "check_gate", "check"));
+  assert.ok(fed("check_template", "check", "check_refused", "sentence"));
+});
+
+test("a first run refused by the check leaves no binding, and the next valid run binds", () => {
+  // The refusal road never reaches the save, nor any step that asks a tool agent.
+  const refused = reachableFrom("check_refused");
+  for (const step of ["bind_project", "bind_check", "read_project", "tick"]) {
+    assert.ok(!refused.has(step), `a refused check reaches ${step}`);
+  }
+  // The save has one way in: the check answered exactly ok.
+  const into = flow.control_flow_connections.filter((e) => e.to_node.$component_ref === "bind_project");
+  assert.deepEqual(into.map((e) => [e.from_node.$component_ref, e.from_branch]), [["check_gate", "ok"]]);
+  // No other step writes a binding, so a refused first run leaves none and the
+  // next run that passes the check finds the record absent and writes it.
+  const savers = Object.values(nodes).filter((n) => n.data?.input?.typeHint === BINDING_TYPE);
+  assert.deepEqual(savers.map((n) => n.id), ["bind_project"]);
+  assert.equal(nodes.bind_project.data.input.ifAbsent, true);
+});
+
+test("the check is a model step that asks no tool agent: it is offered the agent list and no other tool", () => {
+  const step = nodes.check_template;
+  assert.equal(step.url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
+  assert.deepEqual(step.metadata.cinatra.tools, ["agent_list"]);
+  assert.equal(step.metadata.cinatra.riskClass, "read_only");
+  assert.equal(step.metadata.cinatra.publishes, false);
+  assert.deepEqual(step.outputs.map((o) => o.title), ["check"]);
+  for (const input of ["project_ref", "template_artifact_id", "anchor_date", "as_of", "request_round"]) {
+    assert.ok(fed("start", input, "check_template", input), `start ${input} -> check_template`);
+  }
+  assert.ok(fed("read_template", "text", "check_template", "template_text"));
+  assert.ok(fed("read_template", "truncated", "check_template", "truncated"));
+  const recipe = skill.slice(skill.indexOf("### CHECK"));
+  assert.match(recipe, /Do the check of the Check before you start section/);
+  assert.match(recipe, /For every task that has a `worker`, check its agent with `agent_list` as rule 3 says/);
+  assert.match(recipe, /\{"check": "ok"\}/);
+});
+
+test("the binding comes after the check and before any tool agent is asked", () => {
+  assert.deepEqual(toStep("check_gate", "ok"), ["bind_project"]);
   assert.deepEqual(toStep("bind_project"), ["bind_check"]);
   assert.deepEqual(toStep("bind_check"), ["bind_gate"]);
   assert.deepEqual(nodes.bind_gate.mapping, { ok: "ok" });
@@ -177,6 +239,7 @@ test("a refused binding fails the run with the check's sentence, through the sta
 test("the skill states the binding, and that the project manager never gets past it", () => {
   assert.match(skill, /## The project binding/);
   assert.match(skill, /saves the project binding record only if it is absent/);
+  assert.match(skill, /Only a run whose CHECK phase answered `ok` saves it/);
   assert.match(skill, /refuses the run in one sentence before you are asked/);
   assert.match(skill, /Never start a project again under another project reference to get past a binding: a person decides/);
 });

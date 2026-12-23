@@ -38,7 +38,7 @@ const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "closed", "refused",
 const MODEL_STEP_TOOLS = ["agent_run", "agent_run_get"];
 // TICK also checks that the agent of a task is installed and approved before it starts it.
 const TICK_TOOLS = [...MODEL_STEP_TOOLS, "agent_list"];
-const TOOLS_OF = { read_project: MODEL_STEP_TOOLS, tick: TICK_TOOLS };
+const TOOLS_OF = { check_template: ["agent_list"], read_project: MODEL_STEP_TOOLS, tick: TICK_TOOLS };
 
 const isModelStep = (node) => typeof node.url === "string" && node.url.endsWith("/api/llm-bridge");
 const apiNodes = Object.values(nodes).filter((node) => node.component_type === "ApiNode");
@@ -59,11 +59,11 @@ const section = (heading) => {
 
 // --- the flow ---------------------------------------------------------------
 
-test("the flow is start -> read_template -> the binding -> read_project -> tick -> end", () => {
-  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
+test("the flow is start -> read_template -> the check -> the binding -> read_project -> tick -> end", () => {
+  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "check_template", "check_gate", "check_refused", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
   assert.deepEqual(
     oas.control_flow_connections.map((e) => `${e.from_node.$component_ref}->${e.to_node.$component_ref}`),
-    ["start->read_template", "read_template->bind_project", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
+    ["start->read_template", "read_template->check_template", "check_template->check_gate", "check_gate->bind_project", "check_gate->check_refused", "check_refused->end", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
   );
   assert.deepEqual(oas.outputs, [{ title: "result", type: "string" }]);
 });
@@ -81,8 +81,8 @@ test("the template is read by a step without a model, through the host's artifac
   assert.equal(read.metadata.cinatra.tools, undefined);
 });
 
-test("exactly two model steps: each is offered the run start and the run read, TICK the agent list too, and no other tool", () => {
-  assert.deepEqual(modelSteps.map((n) => n.id), ["read_project", "tick"]);
+test("exactly three model steps: CHECK is offered the agent list, READ PROJECT the run start and the run read, TICK all three, and no other tool", () => {
+  assert.deepEqual(modelSteps.map((n) => n.id), ["check_template", "read_project", "tick"]);
   for (const step of modelSteps) {
     assert.deepEqual(step.metadata.cinatra.tools, TOOLS_OF[step.id], `${step.id} tools`);
     assert.equal(step.data.agent_id, "project-manager-agent");

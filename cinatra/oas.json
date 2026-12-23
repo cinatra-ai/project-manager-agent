@@ -77,6 +77,15 @@
       "$component_ref": "read_template"
     },
     {
+      "$component_ref": "check_template"
+    },
+    {
+      "$component_ref": "check_gate"
+    },
+    {
+      "$component_ref": "check_refused"
+    },
+    {
       "$component_ref": "bind_project"
     },
     {
@@ -111,12 +120,54 @@
     },
     {
       "component_type": "ControlFlowEdge",
-      "name": "read_template_to_bind_project",
+      "name": "read_template_to_check_template",
       "from_node": {
         "$component_ref": "read_template"
       },
       "to_node": {
+        "$component_ref": "check_template"
+      }
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "check_template_to_check_gate",
+      "from_node": {
+        "$component_ref": "check_template"
+      },
+      "to_node": {
+        "$component_ref": "check_gate"
+      }
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "check_gate_ok_to_bind_project",
+      "from_node": {
+        "$component_ref": "check_gate"
+      },
+      "to_node": {
         "$component_ref": "bind_project"
+      },
+      "from_branch": "ok"
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "check_gate_default_to_check_refused",
+      "from_node": {
+        "$component_ref": "check_gate"
+      },
+      "to_node": {
+        "$component_ref": "check_refused"
+      },
+      "from_branch": "default"
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "check_refused_to_end",
+      "from_node": {
+        "$component_ref": "check_refused"
+      },
+      "to_node": {
+        "$component_ref": "end"
       }
     },
     {
@@ -576,6 +627,126 @@
         "$component_ref": "bind_refused"
       },
       "destination_input": "cinatra_run_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_project_ref_to_check_template_project_ref",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "project_ref",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "project_ref"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_template_artifact_id_to_check_template_template_artifact_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "template_artifact_id",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "template_artifact_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_anchor_date_to_check_template_anchor_date",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "anchor_date",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "anchor_date"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_as_of_to_check_template_as_of",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "as_of",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "as_of"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_request_round_to_check_template_request_round",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "request_round",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "request_round"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_text_to_check_template_template_text",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "text",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "template_text"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "read_template_truncated_to_check_template_truncated",
+      "source_node": {
+        "$component_ref": "read_template"
+      },
+      "source_output": "truncated",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "truncated"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "check_template_check_to_check_gate_check",
+      "source_node": {
+        "$component_ref": "check_template"
+      },
+      "source_output": "check",
+      "destination_node": {
+        "$component_ref": "check_gate"
+      },
+      "destination_input": "check"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "check_template_check_to_check_refused_sentence",
+      "source_node": {
+        "$component_ref": "check_template"
+      },
+      "source_output": "check",
+      "destination_node": {
+        "$component_ref": "check_refused"
+      },
+      "destination_input": "sentence"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_cinatra_run_id_to_check_refused_cinatra_run_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "cinatra_run_id",
+      "destination_node": {
+        "$component_ref": "check_refused"
+      },
+      "destination_input": "cinatra_run_id"
     }
   ],
   "$referenced_components": {
@@ -695,6 +866,130 @@
         }
       }
     },
+    "check_template": {
+      "component_type": "ApiNode",
+      "id": "check_template",
+      "name": "Check the template, the inputs and the task agents",
+      "url": "{{CINATRA_BASE_URL}}/api/llm-bridge",
+      "http_method": "POST",
+      "data": {
+        "agent_id": "project-manager-agent",
+        "system": "You are the Project Manager agent in the CHECK phase. Follow the CHECK recipe of your skill exactly and return a single JSON object as specified there, nothing else.",
+        "user": "PHASE: CHECK\n\nCheck the template, the inputs and the agents of the tasks, as your CHECK recipe says.\n\nInputs:\n- project_ref: {{ project_ref }}\n- template_artifact_id: {{ template_artifact_id }}\n- anchor_date: {{ anchor_date }}\n- as_of: {{ as_of }}\n- request_round: {{ request_round }}\n- template_truncated: {{ truncated }}\n- template_text (the project template): {{ template_text }}\n\nThen return the check JSON per the CHECK recipe.",
+        "cinatra_llm": {
+          "preferredProvider": "anthropic",
+          "preferredModel": "claude-sonnet-4-6"
+        }
+      },
+      "inputs": [
+        {
+          "title": "project_ref",
+          "type": "string"
+        },
+        {
+          "title": "template_artifact_id",
+          "type": "string"
+        },
+        {
+          "title": "anchor_date",
+          "type": "string"
+        },
+        {
+          "title": "as_of",
+          "type": "string"
+        },
+        {
+          "title": "request_round",
+          "type": "string"
+        },
+        {
+          "title": "template_text",
+          "type": "string"
+        },
+        {
+          "title": "truncated",
+          "type": "boolean"
+        }
+      ],
+      "outputs": [
+        {
+          "title": "check",
+          "type": "string"
+        }
+      ],
+      "metadata": {
+        "cinatra": {
+          "riskClass": "read_only",
+          "requiresApproval": false,
+          "publishes": false,
+          "packageName": "@cinatra-ai/project-manager-agent",
+          "phase": "check",
+          "tools": [
+            "agent_list"
+          ],
+          "description": "A model step that checks the template against the project template contract and the inputs, and checks through the agent list tool that the agent of every task is installed and approved. It asks no tool agent and writes nothing. It answers ok, or one line that names the first failure; only a run whose check answered ok goes on to the project binding."
+        }
+      }
+    },
+    "check_gate": {
+      "component_type": "BranchingNode",
+      "id": "check_gate",
+      "name": "Go on, or refuse",
+      "metadata": {
+        "cinatra": {
+          "purpose": "bind-only-after-the-check"
+        }
+      },
+      "inputs": [
+        {
+          "title": "check",
+          "type": "string"
+        }
+      ],
+      "outputs": [],
+      "branches": [
+        "default",
+        "ok"
+      ],
+      "mapping": {
+        "ok": "ok"
+      }
+    },
+    "check_refused": {
+      "component_type": "ApiNode",
+      "id": "check_refused",
+      "name": "Refuse a run whose check failed",
+      "url": "{{CINATRA_BASE_URL}}/api/agents/passthrough",
+      "http_method": "POST",
+      "data": {
+        "tool": "run_refuse",
+        "input": {
+          "sentence": "{{ sentence }}"
+        },
+        "agent_run_id": "{{ cinatra_run_id }}"
+      },
+      "inputs": [
+        {
+          "title": "sentence",
+          "type": "string"
+        },
+        {
+          "title": "cinatra_run_id",
+          "type": "string",
+          "default": ""
+        }
+      ],
+      "outputs": [],
+      "metadata": {
+        "cinatra": {
+          "riskClass": "read_only",
+          "requiresApproval": false,
+          "publishes": false,
+          "packageName": "@cinatra-ai/project-manager-agent",
+          "description": "Fails the run with the check's one line through the host's stated refusal (run_refuse), when the template, an input or the agent of a task does not pass the check. It reads and writes nothing; no binding is saved and no tool agent is asked."
+        }
+      }
+    },
     "bind_project": {
       "component_type": "ApiNode",
       "id": "bind_project",
@@ -753,7 +1048,7 @@
           "requiresApproval": false,
           "publishes": false,
           "packageName": "@cinatra-ai/project-manager-agent",
-          "description": "Saves the project binding record (@cinatra-ai/project-template-artifacts:project-binding, identity project-binding:<project_ref>) through the host's objects_save with ifAbsent, without a model and before any tool agent is asked. The first run of a project reference writes it: the template item, the tool agent and this project manager. A later run writes nothing and gets the stored record back (isNew false); of two runs at the same moment exactly one writes. Nothing is written outside Cinatra."
+          "description": "Saves the project binding record (@cinatra-ai/project-template-artifacts:project-binding, identity project-binding:<project_ref>) through the host's objects_save with ifAbsent, without a model, after the check answered ok and before any tool agent is asked. The first run of a project reference writes it: the template item, the tool agent and this project manager. A later run writes nothing and gets the stored record back (isNew false); of two runs at the same moment exactly one writes. Nothing is written outside Cinatra."
         }
       }
     },
