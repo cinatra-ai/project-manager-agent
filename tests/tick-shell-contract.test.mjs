@@ -31,11 +31,14 @@ const nodes = oas.$referenced_components;
 
 const AGENT_RUN_START_KEY_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
 const TOOL_AGENT_REQUEST_INPUTS = [
-  "request", "project_ref", "template_artifact_id", "anchor_date", "assignees", "item_key", "comment", "close_as",
+  "request", "project_ref", "template_artifact_id", "anchor_date", "project_manager", "assignees", "item_key", "comment", "close_as",
 ];
 const TOOL_AGENT_REQUESTS = ["set_up", "read", "comment", "close"];
 const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "closed", "refused", "failed"];
 const MODEL_STEP_TOOLS = ["agent_run", "agent_run_get"];
+// TICK also checks that the agent of a task is installed and approved before it starts it.
+const TICK_TOOLS = [...MODEL_STEP_TOOLS, "agent_list"];
+const TOOLS_OF = { check_template: ["agent_list"], read_project: MODEL_STEP_TOOLS, tick: TICK_TOOLS };
 
 const isModelStep = (node) => typeof node.url === "string" && node.url.endsWith("/api/llm-bridge");
 const apiNodes = Object.values(nodes).filter((node) => node.component_type === "ApiNode");
@@ -56,11 +59,11 @@ const section = (heading) => {
 
 // --- the flow ---------------------------------------------------------------
 
-test("the flow is start -> read_template -> read_project -> tick -> end", () => {
-  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "read_project", "tick", "end"]);
+test("the flow is start -> read_template -> the check -> the binding -> read_project -> tick -> end", () => {
+  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "check_template", "check_gate", "check_refused", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
   assert.deepEqual(
     oas.control_flow_connections.map((e) => `${e.from_node.$component_ref}->${e.to_node.$component_ref}`),
-    ["start->read_template", "read_template->read_project", "read_project->tick", "tick->end"],
+    ["start->read_template", "read_template->check_template", "check_template->check_gate", "check_gate->bind_project", "check_gate->check_refused", "check_refused->end", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
   );
   assert.deepEqual(oas.outputs, [{ title: "result", type: "string" }]);
 });
@@ -78,10 +81,10 @@ test("the template is read by a step without a model, through the host's artifac
   assert.equal(read.metadata.cinatra.tools, undefined);
 });
 
-test("exactly two model steps, and each is offered the run start and the run read and no other tool", () => {
-  assert.deepEqual(modelSteps.map((n) => n.id), ["read_project", "tick"]);
+test("exactly three model steps: CHECK is offered the agent list, READ PROJECT the run start and the run read, TICK all three, and no other tool", () => {
+  assert.deepEqual(modelSteps.map((n) => n.id), ["check_template", "read_project", "tick"]);
   for (const step of modelSteps) {
-    assert.deepEqual(step.metadata.cinatra.tools, MODEL_STEP_TOOLS, `${step.id} tools`);
+    assert.deepEqual(step.metadata.cinatra.tools, TOOLS_OF[step.id], `${step.id} tools`);
     assert.equal(step.data.agent_id, "project-manager-agent");
     assert.ok(step.data.cinatra_llm?.preferredProvider, `${step.id} names its provider in the source`);
     assert.equal(step.metadata.cinatra.publishes, false);
@@ -155,13 +158,13 @@ test("the phase results of the skill carry the outputs the flow wires onward", (
 const KEY_FORMS = [
   "<project_ref>/<task_id>",
   "<project_ref>/<task_id>/revision-1",
-  "<project_ref>/request:set_up:<round>",
-  "<project_ref>/request:read:<as_of>:<round>",
+  "<project_ref>/request:set_up:<template_artifact_id>:<round>",
+  "<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>",
   "<project_ref>/request:comment:<task_id>:<event>",
   "<project_ref>/request:comment:<task_id>:<event>:<work_task_id>",
   "<project_ref>/request:close:<task_id>",
 ];
-const LIMITS = { projectRef: 64, taskId: 40, round: 10 };
+const LIMITS = { projectRef: 64, taskId: 40, round: 10, templateArtifactId: 64 };
 const MAX_KEY = 200;
 
 // The longest value each placeholder can take under the limits the skill's check states.
@@ -170,6 +173,7 @@ const longest = {
   "<task_id>": "t".repeat(LIMITS.taskId),
   "<work_task_id>": "w".repeat(LIMITS.taskId),
   "<round>": "9".repeat(LIMITS.round),
+  "<template_artifact_id>": "a".repeat(LIMITS.templateArtifactId),
   "<as_of>": "2026-12-22",
   "<event>": "sent-back", // the longest event
 };
@@ -180,7 +184,7 @@ test("the skill fixes every start key, and every key follows the grammar of the 
   for (const form of KEY_FORMS) assert.ok(keys.includes("`" + form + "`"), `the key ${form} is in the table`);
   const EVENTS = ["started", "ended", "sent-back", "revised"];
   for (const event of EVENTS) assert.ok(keys.includes("`" + event + "`"), `the event ${event} is named`);
-  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22" };
+  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22", "<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
   const all = [];
   for (const form of KEY_FORMS) {
     if (form.includes("<event>")) {
@@ -202,6 +206,7 @@ test("every start key fits the 200 characters of the run start at the largest pr
   assert.match(check, new RegExp(`Every task id has 1 to ${LIMITS.taskId} characters`));
   assert.match(check, new RegExp(`\`project_ref\` has 1 to ${LIMITS.projectRef} characters`));
   assert.match(check, new RegExp(`\`request_round\` has 1 to ${LIMITS.round} characters`));
+  assert.match(check, new RegExp(`\`template_artifact_id\` has 1 to ${LIMITS.templateArtifactId} characters, all of them letters, digits, \`\\.\`, \`_\` or \`-\``));
   let longestKey = 0;
   for (const form of KEY_FORMS) {
     const key = fill(form, longest);
@@ -267,15 +272,39 @@ test("the skill states the readiness rule: status, dependencies done, start date
   assert.match(rules, /`done`/);
   assert.match(rules, /`startDate`/);
   assert.match(rules, /A due date never starts a task/);
+  assert.match(rules, /its work item is not claimed: its `claimed` is not `true`/);
+  assert.match(section("### TICK"), /or the work item is claimed\): list the task in `blocked`/);
 });
 
-test("the skill documents the two tools, the answers of the run start, and no other tool", () => {
+test("the skill starts only a task agent that the template names and that is installed and approved", () => {
+  const rules = section("## Rules for every project");
+  assert.match(rules, /call `agent_list` with `packageName` set to `worker\.packageName` and `status` set to `published`/);
+  assert.match(rules, /When they hold none, or the call answers an error, start nothing for the task/);
+  // The exact package-name match is the rule, not the request filter alone.
+  assert.match(rules, /The agent is installed and approved only when the answer's `items` hold an item whose `packageName` is exactly `worker\.packageName`/);
+  assert.match(rules, /An item with another `packageName` never counts, also when it is the only item/);
+  const tick = section("### TICK");
+  assert.ok(tick.indexOf("check the agent with `agent_list`") >= 0);
+  assert.ok(tick.indexOf("check the agent with `agent_list`") < tick.indexOf("call `agent_run` for the agent of the task"), "the check comes before the start");
+  assert.match(section("## Rejections"), /check its agent with `agent_list` as rule 3 says/);
+});
+
+test("the skill keeps a project on one template item, one tool and one project manager", () => {
+  const requests = section("## What you ask the tool agent");
+  assert.match(requests, /`project_manager` set to `@cinatra-ai\/project-manager-agent`, and `assignees`/);
+  assert.match(requests, /`request` set to `read`, `project_ref`, `template_artifact_id`, `project_manager` set to `@cinatra-ai\/project-manager-agent`/);
+  assert.match(requests, /A project stays on one template item, one tool and one project manager/);
+  assert.match(requests, /You never set the project up again under another template item or another tool agent/);
+});
+
+test("the skill documents the three tools, the answers of the run start, and no other tool", () => {
   const tools = section("## Tools");
-  for (const tool of MODEL_STEP_TOOLS) assert.ok(tools.includes("`" + tool + "`"), `${tool} is documented`);
+  for (const tool of TICK_TOOLS) assert.ok(tools.includes("`" + tool + "`"), `${tool} is documented`);
   for (const word of ["idempotencyKey", "alreadyStarted", "requeued", "stepResults", "output_data"]) {
     assert.ok(tools.includes(word), `the tools section explains ${word}`);
   }
-  assert.match(tools, /You have two tools and no other/);
+  assert.match(tools, /You have three tools and no other/);
+  assert.match(tools, /the TICK phase is offered `agent_list` too/);
 });
 
 test("the skill states the request vocabulary of the tool agent, and only its inputs", () => {
@@ -288,7 +317,7 @@ test("the skill states the request vocabulary of the tool agent, and only its in
   for (const outcome of TOOL_AGENT_OUTCOMES) assert.ok(requests.includes("`" + outcome + "`"), `outcome ${outcome}`);
   for (const answer of ["outcome", "items", "summary"]) assert.ok(requests.includes("`" + answer + "`"), `answer ${answer}`);
   // Every snake_case member the section names is an input of the tool agent or one of its answers.
-  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn"]);
+  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn", "claimed"]);
   for (const name of members) assert.ok(allowed.has(name), `${name} is not part of the tool agent's vocabulary`);
 });
 
@@ -312,7 +341,19 @@ test("the skill checks the template and the inputs before a phase asks any agent
   assert.match(check, /`truncated` is not true/);
   assert.match(check, /`formatVersion` is exactly `cinatra\.ai\/project-template@1`/);
   assert.match(check, /`tasks` list is not empty/);
-  assert.match(check, /Every entry of a `dependsOn` list is the id of a task of the template/);
+  assert.match(check, /every `dependsOn` entry is the id of another task of the template, no task names itself or one task twice, and the dependencies form no cycle/);
+  // The whole project template contract, as the application enforced it at install.
+  for (const rule of [
+    /whose `id` is a stable token, whose `name` is a text that is not blank, whose `anchor\.id` is a stable token/,
+    /no two tasks share an id/,
+    /`dueOffsetDays` is not less than `startOffsetDays`/,
+    /two workers with the same `role` name the same `packageName` and the same `versionConstraint`/,
+    /an `approval` has an `id` that is a stable token/,
+    /no two entries of one task share an id/,
+    /no two tasks share an approval id/,
+    /`dependsOn` is a list, `schedule` is an object, `worker` is an object, `approval` is an object and `acceptance` is a list/,
+    /whole numbers when they are given \(a negative one counts before the anchor\)/,
+  ]) assert.match(check, rule);
   assert.match(check, /YYYY-MM-DD/);
   // READ PROJECT does the check as its first step, before its first run start.
   const read = section("### READ PROJECT");
@@ -334,7 +375,11 @@ test("the flow gives READ PROJECT the template it must check, and the day it rea
 test("the project is read through the read request, once per day and round, never through a second set-up", () => {
   const read = section("### READ PROJECT");
   assert.equal((read.match(/request:set_up/g) ?? []).length, 1, "the set-up is asked once");
-  assert.match(read, /`<project_ref>\/request:read:<as_of>:<round>`/);
+  assert.match(read, /`<project_ref>\/request:read:<template_artifact_id>:<as_of>:<round>`/);
+  // A run reused under a key is a run for the same template item: another item gets its own set-up and read,
+  // so the tool agent checks the binding for it.
+  assert.match(read, /`<project_ref>\/request:set_up:<template_artifact_id>:<round>`/);
+  assert.match(read, /The key holds the template item, the day and the round/);
   assert.match(read, /members of the read request/);
   assert.match(read, /with the outcome `read` in place of `set_up`/);
   assert.match(read, /found again by the next run of the same day and never started twice/);
