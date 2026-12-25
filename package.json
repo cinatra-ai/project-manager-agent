@@ -1,6 +1,6 @@
 {
   "name": "@cinatra-ai/project-manager-agent",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "Apache-2.0",
   "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. It asks the agent of the project tool for every change and starts the agent of each task once, with the task text as its brief.",
   "type": "module",

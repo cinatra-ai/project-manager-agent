@@ -159,7 +159,6 @@ const KEY_FORMS = [
   "<project_ref>/<task_id>",
   "<project_ref>/<task_id>/revision-1",
   "<project_ref>/request:set_up:<template_artifact_id>:<round>",
-  "<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>",
   "<project_ref>/request:comment:<task_id>:<event>",
   "<project_ref>/request:comment:<task_id>:<event>:<work_task_id>",
   "<project_ref>/request:close:<task_id>",
@@ -174,7 +173,6 @@ const longest = {
   "<work_task_id>": "w".repeat(LIMITS.taskId),
   "<round>": "9".repeat(LIMITS.round),
   "<template_artifact_id>": "a".repeat(LIMITS.templateArtifactId),
-  "<as_of>": "2026-12-22",
   "<event>": "sent-back", // the longest event
 };
 const fill = (form, values) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), form);
@@ -184,7 +182,7 @@ test("the skill fixes every start key, and every key follows the grammar of the 
   for (const form of KEY_FORMS) assert.ok(keys.includes("`" + form + "`"), `the key ${form} is in the table`);
   const EVENTS = ["started", "ended", "sent-back", "revised"];
   for (const event of EVENTS) assert.ok(keys.includes("`" + event + "`"), `the event ${event} is named`);
-  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22", "<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
+  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2","<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
   const all = [];
   for (const form of KEY_FORMS) {
     if (form.includes("<event>")) {
@@ -225,7 +223,7 @@ test("a request key cannot equal the key of a task: a task id holds no colon and
   const TASK_ID_RE = /^[A-Za-z0-9._-]+$/; // the grammar of a task id (the tool agent's set-up check)
   for (const form of KEY_FORMS.slice(1)) {
     const afterReference = form.slice("<project_ref>/".length);
-    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1", "<as_of>": "2026-12-22", "<event>": "started" });
+    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1","<event>": "started" });
     assert.ok(!TASK_ID_RE.test(sample), `${form} cannot be a task id (${sample})`);
   }
 });
@@ -372,17 +370,17 @@ test("the flow gives READ PROJECT the template it must check, and the day it rea
   }
 });
 
-test("the project is read through the read request, once per day and round, never through a second set-up", () => {
+// Breaks if a run could act on a list that an earlier run read: a start key
+// would answer with the first run of that key.
+test("the project is read anew by every run, through the read request, never through a second set-up", () => {
   const read = section("### READ PROJECT");
   assert.equal((read.match(/request:set_up/g) ?? []).length, 1, "the set-up is asked once");
-  assert.match(read, /`<project_ref>\/request:read:<template_artifact_id>:<as_of>:<round>`/);
-  // A run reused under a key is a run for the same template item: another item gets its own set-up and read,
-  // so the tool agent checks the binding for it.
+  assert.ok(!skill.includes("request:read:"), "the read has no start key");
+  assert.match(read, /members of the read request and no key \(leave `idempotencyKey` out\), so every run starts its own read and never acts on a list that an earlier run read/);
+  assert.match(section("## Start keys"), /The one exception is the read of the project's work items: it carries no key/);
+  // Another template item gets its own set-up, so the tool agent checks the binding for it.
   assert.match(read, /`<project_ref>\/request:set_up:<template_artifact_id>:<round>`/);
-  assert.match(read, /The key holds the template item, the day and the round/);
-  assert.match(read, /members of the read request/);
   assert.match(read, /with the outcome `read` in place of `set_up`/);
-  assert.match(read, /found again by the next run of the same day and never started twice/);
   assert.match(read, /at most eight reads in all/);
   const requests = section("## What you ask the tool agent");
   assert.match(requests, /read the work items \| `request` set to `read`, `project_ref`/);

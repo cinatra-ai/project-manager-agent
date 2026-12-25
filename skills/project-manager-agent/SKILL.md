@@ -61,26 +61,25 @@ You have three tools and no other. The CHECK phase is offered `agent_list` only.
 | Tool | What it does |
 |---|---|
 | `agent_list` | Lists the agents that are installed here and can run. You give `packageName` and `status`. It answers `items`, each with its `packageName` and `status`. An agent that is not installed, is switched off or misses a required extension is not listed. |
-| `agent_run` | Starts an installed agent. You give `packageName`, `inputParams` (JSON text) and `idempotencyKey`. It answers `runId` and `status`. A repeated key starts nothing: it answers the first run of that key with `alreadyStarted: true` and the status that run has now. When that run was still queued and could not be queued again, the answer holds `requeued: false` and the reason: report the reason. |
+| `agent_run` | Starts an installed agent. You give `packageName`, `inputParams` (JSON text) and `idempotencyKey`, which only the read of the work items leaves out. It answers `runId` and `status`. A repeated key starts nothing: it answers the first run of that key with `alreadyStarted: true` and the status that run has now. When that run was still queued and could not be queued again, the answer holds `requeued: false` and the reason: report the reason. |
 | `agent_run_get` | Reads a run by `runId`: its `status`, its `error` and its `stepResults`. The outputs of a finished run are in `stepResults[0].output_data`. |
 
 A run with the status `queued` or `running` is working. A run with the status `pending_approval` or `pending_input` waits for a person, and you cannot move it. A run ends as `completed`, `failed` or `stopped`.
 
 ## Start keys
 
-Every `agent_run` you make carries an `idempotencyKey`, so a start happens once even when you run again. The keys are fixed:
+Every `agent_run` you make carries an `idempotencyKey`, so a start happens once even when you run again. The one exception is the read of the project's work items: it carries no key, so every run reads the tool anew. The keys are fixed:
 
 | Start | `idempotencyKey` |
 |---|---|
 | the agent of a task | `<project_ref>/<task_id>` |
 | the same agent again, after a rejection | `<project_ref>/<task_id>/revision-1` |
 | the tool agent sets the project up | `<project_ref>/request:set_up:<template_artifact_id>:<round>` |
-| the tool agent reads the project's work items | `<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>` |
 | the tool agent adds a comment on the start or the end of a task's run | `<project_ref>/request:comment:<task_id>:<event>` |
 | the tool agent adds a comment on a revision of the work of a task | `<project_ref>/request:comment:<task_id>:<event>:<work_task_id>` |
 | the tool agent closes a work item | `<project_ref>/request:close:<task_id>` |
 
-`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<as_of>` is the flow input `as_of`. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
+`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
 
 ## What you ask the tool agent
 
@@ -124,7 +123,7 @@ You find out whether the project is set up and what its work items are now.
    - `completed` with the outcome `refused` or `failed`: the project status is `refused` or `failed`, and the note is the `summary`;
    - `failed` or `stopped`: the project status is `failed`, and the note says that the tool agent's run ended that way (a declined write ends its run) and that a person can ask for the set-up again with a new `request_round`. Do not start it again yourself;
    - `pending_approval`, `pending_input`, `queued` or `running`: the project status is `waiting`, and the note names the run id and its status. Do not go on.
-4. Ask for the work items as the tool holds them now: `agent_run` with the members of the read request and the key `<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>`. The key holds the template item, the day and the round: a read found again is a read for the same template item, and a read that is still running is found again by the next run of the same day and never started twice. For a new read on the same day a person raises `request_round`. Read the run and decide as in step 3, with the outcome `read` in place of `set_up`. When it is `completed` with the outcome `read`, the project status is `ready` and `items` is the `items` output of that run, kept exactly as text.
+4. Ask for the work items as the tool holds them now: `agent_run` with the members of the read request and no key (leave `idempotencyKey` out), so every run starts its own read and never acts on a list that an earlier run read. Read the run and decide as in step 3, with the outcome `read` in place of `set_up`. When it is `completed` with the outcome `read`, the project status is `ready` and `items` is the `items` output of that run, kept exactly as text.
 5. Return exactly one JSON object, with no Markdown and no other text:
 
 ```json
