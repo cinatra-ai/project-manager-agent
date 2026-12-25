@@ -3,7 +3,7 @@
   "component_type": "Flow",
   "id": "project-manager-agent-flow",
   "name": "Project Manager",
-  "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. A flow step reads the template through the host's artifact read. One model step then checks the template and the inputs, and only then asks the agent of the project tool (through the agent run tool) to set the project up and to report its work items. A second model step follows the plan for the day: it starts the agent of each ready task with the task text as its brief, once per task, and asks the tool agent to comment on and to close work items. People mark checkpoints done and decide approvals; the agent of the tool shows every write to a person first.",
+  "description": "Generic project manager agent: runs a project from a Cinatra project template item, with any project tool. A flow step reads the template through the host's artifact read. One model step then checks the template and the inputs, and only then asks the agent of the project tool (through the agent run tool) to set the project up and to report its work items. A second model step follows the plan for the day: it starts the agent of each ready task with the task text as its brief, once per task, and asks the tool agent to comment on and to close work items. When a person asks to move the project's date, it proposes the new dates of the open work items and asks the tool agent to move them. People mark checkpoints done and decide approvals; the agent of the tool shows every write to a person first.",
   "metadata": {
     "cinatra": {
       "type": "flow",
@@ -47,6 +47,12 @@
       "type": "string",
       "default": "",
       "description": "Optional: who in the project tool takes the template's roles, one role per line as role=member ID (for example organization=<member id>). Leave blank to run the project without assignees."
+    },
+    {
+      "title": "move_request",
+      "type": "string",
+      "default": "",
+      "description": "Optional, only to move the project's date: say in your own words that the project moves, and name the date it was on before. anchor_date is then the new date. Also name any item listed apart that shall move too. Leave blank to keep every date as it is."
     },
     {
       "title": "request_round",
@@ -747,6 +753,42 @@
         "$component_ref": "check_refused"
       },
       "destination_input": "cinatra_run_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_anchor_date_to_tick_anchor_date",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "anchor_date",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "anchor_date"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_move_request_to_tick_move_request",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "move_request",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "move_request"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_request_round_to_tick_request_round",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "request_round",
+      "destination_node": {
+        "$component_ref": "tick"
+      },
+      "destination_input": "request_round"
     }
   ],
   "$referenced_components": {
@@ -799,6 +841,12 @@
           "type": "string",
           "default": "",
           "description": "Optional: who in the project tool takes the template's roles, one role per line as role=member ID (for example organization=<member id>). Leave blank to run the project without assignees."
+        },
+        {
+          "title": "move_request",
+          "type": "string",
+          "default": "",
+          "description": "Optional, only to move the project's date: say in your own words that the project moves, and name the date it was on before. anchor_date is then the new date. Also name any item listed apart that shall move too. Leave blank to keep every date as it is."
         },
         {
           "title": "request_round",
@@ -1253,7 +1301,7 @@
       "data": {
         "agent_id": "project-manager-agent",
         "system": "You are the Project Manager agent in the TICK phase. Follow the TICK recipe of your skill exactly and return a single JSON object as specified there, nothing else.",
-        "user": "PHASE: TICK\n\nFollow the project for the day {{ as_of }}, as your TICK recipe says.\n\nInputs:\n- tool_agent: {{ tool_agent }}\n- project_ref: {{ project_ref }}\n- as_of: {{ as_of }}\n- template_truncated: {{ truncated }}\n- project_status: {{ project_status }}\n- read_note: {{ read_note }}\n- items (the project's work items, as the tool agent reported them): {{ items }}\n- template_text (the project template): {{ template_text }}\n\nThen return the phase-result JSON per the TICK recipe.",
+        "user": "PHASE: TICK\n\nFollow the project for the day {{ as_of }}, as your TICK recipe says.\n\nInputs:\n- tool_agent: {{ tool_agent }}\n- project_ref: {{ project_ref }}\n- as_of: {{ as_of }}\n- anchor_date: {{ anchor_date }}\n- request_round: {{ request_round }}\n- move_request (what a person asks about moving the project's date, blank when nothing): {{ move_request }}\n- template_truncated: {{ truncated }}\n- project_status: {{ project_status }}\n- read_note: {{ read_note }}\n- items (the project's work items, as the tool agent reported them): {{ items }}\n- template_text (the project template): {{ template_text }}\n\nThen return the phase-result JSON per the TICK recipe.",
         "cinatra_llm": {
           "preferredProvider": "anthropic",
           "preferredModel": "claude-sonnet-4-6"
@@ -1270,6 +1318,18 @@
         },
         {
           "title": "as_of",
+          "type": "string"
+        },
+        {
+          "title": "anchor_date",
+          "type": "string"
+        },
+        {
+          "title": "move_request",
+          "type": "string"
+        },
+        {
+          "title": "request_round",
           "type": "string"
         },
         {
@@ -1311,7 +1371,7 @@
             "agent_run_get",
             "agent_list"
           ],
-          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), checks through the agent list tool that the agent of each one is installed and approved, starts it through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items, reading the outcome of each finished request before it counts it as done. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
+          "description": "A model step that follows the plan for the day. From the template text and the work items it finds the ready tasks (dependencies done, start date reached), checks through the agent list tool that the agent of each one is installed and approved, starts it through the agent run tool with the task text as its brief and the start key <project_ref>/<task_id>, and asks the agent of the project tool to comment on and to close work items, reading the outcome of each finished request before it counts it as done. Only when a person asks to move the project's date, it lists the open work items with their present and new dates and asks the agent of the project tool to move the ones that follow the old date. It never closes a checkpoint or an approval: a person does. A rejected approval sends the work back for revision once."
         }
       }
     },

@@ -31,10 +31,10 @@ const nodes = oas.$referenced_components;
 
 const AGENT_RUN_START_KEY_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
 const TOOL_AGENT_REQUEST_INPUTS = [
-  "request", "project_ref", "template_artifact_id", "anchor_date", "project_manager", "assignees", "item_key", "comment", "close_as",
+  "request", "project_ref", "template_artifact_id", "anchor_date", "project_manager", "assignees", "item_key", "comment", "close_as", "start_date", "due_date",
 ];
-const TOOL_AGENT_REQUESTS = ["set_up", "read", "comment", "close"];
-const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "closed", "refused", "failed"];
+const TOOL_AGENT_REQUESTS = ["set_up", "read", "comment", "reschedule", "close"];
+const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "rescheduled", "closed", "refused", "failed"];
 const MODEL_STEP_TOOLS = ["agent_run", "agent_run_get"];
 // TICK also checks that the agent of a task is installed and approved before it starts it.
 const TICK_TOOLS = [...MODEL_STEP_TOOLS, "agent_list"];
@@ -136,7 +136,7 @@ test("each model step is given what its recipe reads, and the tool agent by name
     assert.ok(read.includes(`{{ ${name} }}`), `read_project is given ${name}`);
   }
   const tick = nodes.tick.data.user;
-  for (const name of ["tool_agent", "project_ref", "as_of", "truncated", "project_status", "read_note", "items", "template_text"]) {
+  for (const name of ["tool_agent", "project_ref", "as_of", "anchor_date", "request_round", "move_request", "truncated", "project_status", "read_note", "items", "template_text"]) {
     assert.ok(tick.includes(`{{ ${name} }}`), `tick is given ${name}`);
   }
   assert.ok(nodes.read_project.data.user.startsWith("PHASE: READ PROJECT"));
@@ -163,6 +163,7 @@ const KEY_FORMS = [
   "<project_ref>/request:comment:<task_id>:<event>",
   "<project_ref>/request:comment:<task_id>:<event>:<work_task_id>",
   "<project_ref>/request:close:<task_id>",
+  "<project_ref>/request:reschedule:<task_id>:<anchor_date>:<round>",
 ];
 const LIMITS = { projectRef: 64, taskId: 40, round: 10, templateArtifactId: 64 };
 const MAX_KEY = 200;
@@ -175,6 +176,7 @@ const longest = {
   "<round>": "9".repeat(LIMITS.round),
   "<template_artifact_id>": "a".repeat(LIMITS.templateArtifactId),
   "<as_of>": "2026-12-22",
+  "<anchor_date>": "2027-03-01",
   "<event>": "sent-back", // the longest event
 };
 const fill = (form, values) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), form);
@@ -184,7 +186,7 @@ test("the skill fixes every start key, and every key follows the grammar of the 
   for (const form of KEY_FORMS) assert.ok(keys.includes("`" + form + "`"), `the key ${form} is in the table`);
   const EVENTS = ["started", "ended", "sent-back", "revised"];
   for (const event of EVENTS) assert.ok(keys.includes("`" + event + "`"), `the event ${event} is named`);
-  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22", "<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
+  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22", "<anchor_date>": "2027-03-01", "<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
   const all = [];
   for (const form of KEY_FORMS) {
     if (form.includes("<event>")) {
@@ -225,7 +227,7 @@ test("a request key cannot equal the key of a task: a task id holds no colon and
   const TASK_ID_RE = /^[A-Za-z0-9._-]+$/; // the grammar of a task id (the tool agent's set-up check)
   for (const form of KEY_FORMS.slice(1)) {
     const afterReference = form.slice("<project_ref>/".length);
-    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1", "<as_of>": "2026-12-22", "<event>": "started" });
+    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1", "<as_of>": "2026-12-22", "<anchor_date>": "2027-03-01", "<event>": "started" });
     assert.ok(!TASK_ID_RE.test(sample), `${form} cannot be a task id (${sample})`);
   }
 });
@@ -317,7 +319,7 @@ test("the skill states the request vocabulary of the tool agent, and only its in
   for (const outcome of TOOL_AGENT_OUTCOMES) assert.ok(requests.includes("`" + outcome + "`"), `outcome ${outcome}`);
   for (const answer of ["outcome", "items", "summary"]) assert.ok(requests.includes("`" + answer + "`"), `answer ${answer}`);
   // Every snake_case member the section names is an input of the tool agent or one of its answers.
-  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn", "claimed"]);
+  const allowed = new Set([...TOOL_AGENT_REQUEST_INPUTS, "tool_agent", "inputParams", "agent_run", "completed", "set_up", "read", "done", "close", "comment", "outcome", "items", "summary", "commented", "closed", "reschedule", "rescheduled", "refused", "failed", "naturalKey", "title", "status", "startDate", "dueDate", "assigneeIds", "dependsOn", "claimed"]);
   for (const name of members) assert.ok(allowed.has(name), `${name} is not part of the tool agent's vocabulary`);
 });
 
@@ -393,8 +395,8 @@ test("a completed request run is not called done before its outcome is read", ()
   assert.match(section("## What you ask the tool agent"), /A run can be `completed` and still carry the outcome `refused` or `failed`: always read the `outcome` of a completed run/);
   const tick = section("### TICK");
   assert.match(tick, /the run is `completed`: read its `outcome` with `agent_run_get`/);
-  assert.match(tick, /`commented` or `closed` means it was done/);
-  assert.match(tick, /`refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close`/);
+  assert.match(tick, /`commented`, `rescheduled` or `closed` means it was done/);
+  assert.match(tick, /`refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment`, `reschedule` or `close`/);
   assert.match(tick, /A close that was not done leaves the work item open/);
   assert.match(tick, /the run is `failed` or `stopped` \(a declined write ends its run\)/);
   assert.match(tick, /Never start a request that was not done again under another key/);
@@ -407,4 +409,38 @@ test("done is true only when nothing waits and no approval is rejected", () => {
   assert.match(tick, /no approval is rejected \(a `cancelled` approval is a rejection and never counts as done\)/);
   assert.match(tick, /`started`, `requested`, `waitingOnHuman`, `sentBack` and `failed` are all empty/);
   assert.match(tick, /<true or false, by step 6>/);
+});
+
+// --- moving the project's date ------------------------------------------------
+
+// Breaks if a date could move without a person asking, for example because a
+// date in the tool differs from the template.
+test("only a person's request moves a date, and a closed item never changes", () => {
+  const rules = section("## Rules for every project");
+  assert.match(rules, /Only a person moves the project's date/);
+  assert.match(rules, /a date in the project tool that differs from the template is no reason/);
+  assert.match(rules, /a blank `move_request` means no date changes/);
+  assert.match(rules, /A closed item \(`done` or `cancelled`\) never changes/);
+  assert.match(section("### TICK"), /When `move_request` is not blank, first do what the Moving the project's date section says/);
+});
+
+// Breaks if the agent guesses the old date, moves an item a person changed, or
+// sends a change past the release card.
+test("the move asks for an unknown old date, keeps hand-changed items apart and lists present and new dates", () => {
+  const move = section("## Moving the project's date");
+  assert.match(move, /Never work it out or guess it/);
+  assert.match(move, /ask for what is missing in the message, ask for no new date and start no task agent/);
+  assert.match(move, /with its present dates and its new dates/);
+  assert.match(move, /does not equal the old template date, or the request says that a person changed the item by hand: in `apart`/);
+  assert.match(move, /It stays as it is unless `move_request` says to move it too/);
+  assert.match(move, /the release card of the tool agent is the last word/);
+  assert.match(move, /A change that was declined or refused stays so/);
+});
+
+test("the flow wires the new date, the request and the round into the step that starts tasks", () => {
+  for (const input of ["anchor_date", "move_request", "request_round"]) {
+    assert.ok(nodes.tick.inputs.some((i) => i.title === input), `tick declares ${input}`);
+    assert.ok(oas.data_flow_connections.some((e) => e.source_node.$component_ref === "start" && e.source_output === input
+      && e.destination_node.$component_ref === "tick" && e.destination_input === input), `start ${input} -> tick`);
+  }
 });

@@ -21,7 +21,7 @@ function unresolvedVisibleInputs(candidate) {
 test("the flow takes the project, its template, the dates and the tool agent", () => {
   assert.deepEqual(
     flow.inputs.map((input) => input.title),
-    ["project_ref", "template_artifact_id", "anchor_date", "as_of", "tool_agent", "assignees", "request_round", "cinatra_run_id"],
+    ["project_ref", "template_artifact_id", "anchor_date", "as_of", "tool_agent", "assignees", "move_request", "request_round", "cinatra_run_id"],
   );
 });
 
@@ -68,6 +68,14 @@ test("assignees uses blank as no assignees, not as an invented member", () => {
   const missing = structuredClone(flow);
   delete missing.inputs.find((entry) => entry.title === "assignees").default;
   assert.ok(unresolvedVisibleInputs(missing).includes("assignees"));
+});
+
+test("move_request is blank unless a person moves the project's date", () => {
+  assert.ok(!start.metadata.cinatra.required.includes("move_request"));
+  const input = inputOf("move_request");
+  assert.equal(input.default, "");
+  assert.match(input.description, /name the date it was on before/);
+  assert.match(input.description, /Leave blank to keep every date as it is/);
 });
 
 test("request_round starts at 1 and lets a person ask the tool agent afresh", () => {

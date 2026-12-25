@@ -33,10 +33,11 @@ A project stays on the template item, the tool agent and the project manager it 
 
    A due date never starts a task. It orders your work and marks late work: a work item whose `dueDate` is before `as_of` and whose status is not `done` or `cancelled` is overdue. Take the ready tasks by due date, the earliest first, tasks without a due date last, equal dates in the template's order.
 8. **Report, never improvise.** An answer of a tool is the answer: when it is a refusal or an error, report it. Do not try again with other arguments, another key or another agent. A run that ended `failed` or `stopped` stays as it ended. What the tool agent reported is the truth about the project; what you expected is not. Never invent a work item, a status, an assignee or a run id.
+9. **Only a person moves the project's date.** When `move_request` asks to move the project or names another project date, you propose new dates as the Moving the project's date section says. Nothing else changes a date: a date in the project tool that differs from the template is no reason, and a blank `move_request` means no date changes. A closed item (`done` or `cancelled`) never changes.
 
 ## Check before you start
 
-Every phase begins with this check, before they ask any agent for anything. A phase checks the values it is given: CHECK and READ PROJECT are given all of them, TICK is given the template, `truncated`, `project_ref` and `as_of`. The phase stops at the first failure: it names the reason, asks nobody and starts nothing.
+Every phase begins with this check, before they ask any agent for anything. A phase checks the values it is given: CHECK and READ PROJECT are given all of them, TICK is given the template, `truncated`, `project_ref`, `anchor_date`, `as_of` and `request_round`. The phase stops at the first failure: it names the reason, asks nobody and starts nothing.
 
 1. `truncated` is not true. A template that was read in part is not the plan.
 2. The template text meets the project template contract. A stable token is a letter or a digit, then only letters, digits, `.`, `_` and `-`. The template meets the contract when all of these hold:
@@ -79,8 +80,9 @@ Every `agent_run` you make carries an `idempotencyKey`, so a start happens once 
 | the tool agent adds a comment on the start or the end of a task's run | `<project_ref>/request:comment:<task_id>:<event>` |
 | the tool agent adds a comment on a revision of the work of a task | `<project_ref>/request:comment:<task_id>:<event>:<work_task_id>` |
 | the tool agent closes a work item | `<project_ref>/request:close:<task_id>` |
+| the tool agent moves the dates of a work item | `<project_ref>/request:reschedule:<task_id>:<anchor_date>:<round>` |
 
-`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<as_of>` is the flow input `as_of`. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
+`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<as_of>` is the flow input `as_of`. `<anchor_date>` is the flow input `anchor_date`. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
 
 ## What you ask the tool agent
 
@@ -92,8 +94,9 @@ You start the tool agent with `agent_run`, with `packageName` set to `tool_agent
 | read the work items | `request` set to `read`, `project_ref`, `template_artifact_id`, `project_manager` set to `@cinatra-ai/project-manager-agent` |
 | comment on a work item | `request` set to `comment`, `project_ref`, `item_key`, `comment` |
 | close a work item | `request` set to `close`, `project_ref`, `item_key`, `close_as` set to `done` |
+| move the dates of a work item | `request` set to `reschedule`, `project_ref`, `item_key`, `start_date`, `due_date` (each only when the template gives that date) |
 
-`item_key` is the natural key `<project_ref>/<task_id>`. A set-up creates the work items that do not exist, and each creation waits for a person. A read creates and changes nothing and waits for nobody. The tool agent answers in the outputs of its run: `outcome`, `items` and `summary`. The `outcome` is `set_up`, `read`, `commented` or `closed` when the request was done, and `refused` or `failed` when it was not. A run can be `completed` and still carry the outcome `refused` or `failed`: always read the `outcome` of a completed run before you call the request done. `items` is the text of a JSON list of work items, each with `naturalKey`, `title`, `status`, `startDate`, `dueDate`, `assigneeIds`, `dependsOn` and `claimed`.
+`item_key` is the natural key `<project_ref>/<task_id>`. A set-up creates the work items that do not exist, and each creation waits for a person. A read creates and changes nothing and waits for nobody. The tool agent answers in the outputs of its run: `outcome`, `items` and `summary`. The `outcome` is `set_up`, `read`, `commented`, `rescheduled` or `closed` when the request was done, and `refused` or `failed` when it was not. A run can be `completed` and still carry the outcome `refused` or `failed`: always read the `outcome` of a completed run before you call the request done. `items` is the text of a JSON list of work items, each with `naturalKey`, `title`, `status`, `startDate`, `dueDate`, `assigneeIds`, `dependsOn` and `claimed`.
 
 A project stays on one template item, one tool and one project manager. The set-up records them on every work item, and the tool agent refuses a set-up or a read that names others: its outcome is then `refused` and its `summary` names what the project is bound to. You never set the project up again under another template item or another tool agent to get past it: a person decides.
 
@@ -137,11 +140,11 @@ You find out whether the project is set up and what its work items are now.
 
 ### TICK
 
-You follow the plan for the day `as_of`. You are given the template text, whether its read was cut short (`truncated`), the project status, `items` and the read note.
+You follow the plan for the day `as_of`. You are given the template text, whether its read was cut short (`truncated`), the project status, `items`, the read note, `anchor_date`, `request_round` and `move_request`.
 
 1. Do the check of the Check before you start section. When it fails, return the status `refused` with the reason as the message, and start nothing. When the project status is not `ready`, return that status with the read note as the message, and start nothing.
 2. Match the tasks and the work items. A task and its work item share the natural key `<project_ref>/<task_id>`. A task without a work item in `items` is reported in `blocked` and never started.
-3. Close what an agent finished and start what is ready, as the rules say. Take the ready tasks first, in the order of rule 7, then the other tasks in the template's order. For each task:
+3. When `move_request` is not blank, first do what the Moving the project's date section says. Then close what an agent finished and start what is ready, as the rules say. Take the ready tasks first, in the order of rule 7, then the other tasks in the template's order. For each task:
    - **Status `done` or `cancelled`:** nothing to do for it, unless it is a rejected approval (see Rejections).
    - **Ready, with a `worker`:** check the agent with `agent_list` as rule 3 says; when it is not installed and approved, list the task in `failed` as rule 3 says and start nothing. Otherwise call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. The answer holds the status of the run. Act on it:
      - `queued` or `running`: the agent is working. When the answer has no `alreadyStarted`, you started it now: list it in `started` and ask the tool agent for a comment on the work item, with the text `Started the agent <worker.packageName> (run <runId>).` and the event `started`;
@@ -150,8 +153,8 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
      - `failed` or `stopped`: list the task in `failed` with `for` set to `agent run`. Ask the tool agent for a comment with the text `The run <runId> of the agent <worker.packageName> ended as <status>.` and the event `ended`. Do not start the agent again.
    - **Ready, without a `worker`:** a person does the work. List the task in `waitingOnHuman` with `for` set to `approval` when it has an `approval`, else to `checkpoint`. Rule 4 and rule 5 hold.
    - **Open but not ready** (a dependency is not `done`, the start date is after `as_of`, the status is not `backlog` or `todo`, or the work item is claimed): list the task in `blocked`.
-4. Every time you ask the tool agent for a comment or a close, use the key of the Start keys table, and list it in `requested` with the status of its run. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
-   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
+4. Every time you ask the tool agent for a comment, a change of dates or a close, use the key of the Start keys table, and list it in `requested` with the status of its run. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
+   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented`, `rescheduled` or `closed` means it was done. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment`, `reschedule` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
    - the run is `failed` or `stopped` (a declined write ends its run): list it in `failed` in the same way, with an empty `outcome`;
    - any other status: the request waits for a person. Leave it in `requested`.
 
@@ -162,9 +165,25 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
 
 ```json
 {
-  "result": "{\"phase\":\"tick\",\"asOf\":\"<as_of>\",\"status\":\"<ok | waiting | refused | failed>\",\"started\":[{\"task\":\"<task_id>\",\"agent\":\"<worker.packageName>\",\"runId\":\"<id>\",\"runStatus\":\"<status>\"}],\"requested\":[{\"request\":\"<comment | close>\",\"task\":\"<task_id>\",\"runId\":\"<id>\",\"runStatus\":\"<status>\"}],\"waitingOnHuman\":[{\"task\":\"<task_id>\",\"for\":\"<checkpoint | approval | agent run>\"}],\"blocked\":[\"<task_id>\"],\"overdue\":[\"<task_id>\"],\"sentBack\":[\"<work_task_id>\"],\"failed\":[{\"task\":\"<task_id>\",\"for\":\"<agent run | comment | close>\",\"runId\":\"<id>\",\"runStatus\":\"<status>\",\"outcome\":\"<refused | failed | empty>\"}],\"done\":<true or false, by step 6>,\"message\":\"<one line>\"}"
+  "result": "{\"phase\":\"tick\",\"asOf\":\"<as_of>\",\"status\":\"<ok | waiting | refused | failed>\",\"started\":[{\"task\":\"<task_id>\",\"agent\":\"<worker.packageName>\",\"runId\":\"<id>\",\"runStatus\":\"<status>\"}],\"requested\":[{\"request\":\"<comment | reschedule | close>\",\"task\":\"<task_id>\",\"runId\":\"<id>\",\"runStatus\":\"<status>\"}],\"waitingOnHuman\":[{\"task\":\"<task_id>\",\"for\":\"<checkpoint | approval | agent run>\"}],\"blocked\":[\"<task_id>\"],\"overdue\":[\"<task_id>\"],\"sentBack\":[\"<work_task_id>\"],\"failed\":[{\"task\":\"<task_id>\",\"for\":\"<agent run | comment | reschedule | close>\",\"runId\":\"<id>\",\"runStatus\":\"<status>\",\"outcome\":\"<refused | failed | empty>\"}],\"move\":<null, or the object of the Moving the project's date section>,\"done\":<true or false, by step 6>,\"message\":\"<one line>\"}"
 }
 ```
+
+## Moving the project's date
+
+Only the TICK phase does this, and only when `move_request` is not blank. You read `move_request` for the move and for nothing else. You propose; the release card of the tool agent is the last word.
+
+1. The new date is `anchor_date`. The old date is the one the person names as the date the project was on before. Never work it out or guess it, not from the dates of the work items either. When the request names no old date, or one that is not a calendar date in the form YYYY-MM-DD, or names a new date that is not `anchor_date`, ask for what is missing in the message, ask for no new date and start no task agent in this run; `proposed` and `apart` stay empty.
+2. Take every task of the template whose work item is open: its status is neither `done` nor `cancelled`. A closed item never changes and is not listed. The present dates of the task are the `startDate` and `dueDate` of its item. A date of the template is a day plus the task's `startOffsetDays` or `dueOffsetDays` in whole calendar days: the old template date counts from the old date, the new date from `anchor_date`.
+3. List each open task once, with its present dates and its new dates:
+   - every date the template gives already equals the new date: in `proposed`, and ask nothing;
+   - the task has no day offset: in `apart`, with empty new dates, and ask nothing;
+   - a present date for which the template gives an offset is empty or does not equal the old template date, or the request says that a person changed the item by hand: in `apart`. It stays as it is unless `move_request` says to move it too;
+   - otherwise: in `proposed`.
+4. For every task in `proposed` whose dates differ, and every task in `apart` that the person says to move, ask the tool agent: `agent_run` with the members of the reschedule request and the key `<project_ref>/request:reschedule:<task_id>:<anchor_date>:<round>`. Send `start_date` and `due_date` as the new dates, each only when the template gives that offset. List it in `requested` and read what became of it as step 4 of the TICK recipe says. When the answer has `alreadyStarted` and that run ended `rescheduled`, report it as done by that run: your items may come from an earlier read of the same day.
+5. A change that was declined or refused stays so. A person who wants it asked again, who moves the project back to a date used before, or who changed a date in the tool today and wants a fresh read, raises `request_round`.
+6. Until the new dates of an asked item are in `items`, start its agent only when its present start date and its new start date are both on or before `as_of`.
+7. Name every task of `proposed` and `apart` in the message. The `move` object is `{\"oldDate\":\"<date or empty>\",\"newDate\":\"<anchor_date>\",\"proposed\":[{\"task\":\"<task_id>\",\"startDate\":\"<present or empty>\",\"dueDate\":\"<present or empty>\",\"newStartDate\":\"<new or empty>\",\"newDueDate\":\"<new or empty>\"}],\"apart\":[<the same members>]}`, escaped inside `result` as the rest of it is.
 
 ## Rejections
 
