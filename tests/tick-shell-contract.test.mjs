@@ -437,6 +437,22 @@ test("the move asks for an unknown old date, keeps hand-changed items apart and 
   assert.match(move, /A change that was declined or refused stays so/);
 });
 
+// The model follows these rules; no step of the flow computes them, so only the
+// wording is pinned here. Breaks if the start rule, the warning or the rule for
+// an item without a day offset is changed or dropped.
+test("the move states which task is not started in this run, the warning, and that an item without an offset is never asked", () => {
+  const move = section("## Moving the project's date");
+  for (const sentence of [
+    "The dates in the project tool hold until a person releases the change. In the run that asks for a task's new dates, do not start that task. In every later run the dates in `items` count, whatever still waits for a release.",
+    "For each asked task that has a `worker`, a present start date and an item still in `backlog` or `todo`, and whose change is not `rescheduled` yet, the message warns: the task, its present start date, and that its agent starts from that date on unless the change is released before.",
+    "A task without any day offset is never asked, also when the person names it: say in the message that the template gives it no date to count from, and that its date is changed in the project tool",
+  ]) assert.ok(move.includes(sentence), sentence);
+  // The rule for a task without an offset is read before the rule for equal dates, which it would also satisfy.
+  assert.ok(move.indexOf("the task has no day offset") < move.indexOf("every date the template gives already equals the new date"));
+  assert.match(move, /every task in `apart` that the person says to move and that has a day offset, ask the tool agent/);
+  assert.ok(!move.includes("Until the new dates of an asked item are in `items`"), "no guard that a later run cannot keep");
+});
+
 test("the flow wires the new date, the request and the round into the step that starts tasks", () => {
   for (const input of ["anchor_date", "move_request", "request_round"]) {
     assert.ok(nodes.tick.inputs.some((i) => i.title === input), `tick declares ${input}`);
