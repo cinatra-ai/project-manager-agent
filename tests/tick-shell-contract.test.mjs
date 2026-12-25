@@ -159,11 +159,10 @@ const KEY_FORMS = [
   "<project_ref>/<task_id>",
   "<project_ref>/<task_id>/revision-1",
   "<project_ref>/request:set_up:<template_artifact_id>:<round>",
-  "<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>",
   "<project_ref>/request:comment:<task_id>:<event>",
   "<project_ref>/request:comment:<task_id>:<event>:<work_task_id>",
   "<project_ref>/request:close:<task_id>",
-  "<project_ref>/request:reschedule:<task_id>:<anchor_date>:<round>",
+  "<project_ref>/request:reschedule:<task_id>:<new_start>:<new_due>",
 ];
 const LIMITS = { projectRef: 64, taskId: 40, round: 10, templateArtifactId: 64 };
 const MAX_KEY = 200;
@@ -175,8 +174,8 @@ const longest = {
   "<work_task_id>": "w".repeat(LIMITS.taskId),
   "<round>": "9".repeat(LIMITS.round),
   "<template_artifact_id>": "a".repeat(LIMITS.templateArtifactId),
-  "<as_of>": "2026-12-22",
-  "<anchor_date>": "2027-03-01",
+  "<new_start>": "2027-03-01",
+  "<new_due>": "2027-03-05",
   "<event>": "sent-back", // the longest event
 };
 const fill = (form, values) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), form);
@@ -186,7 +185,7 @@ test("the skill fixes every start key, and every key follows the grammar of the 
   for (const form of KEY_FORMS) assert.ok(keys.includes("`" + form + "`"), `the key ${form} is in the table`);
   const EVENTS = ["started", "ended", "sent-back", "revised"];
   for (const event of EVENTS) assert.ok(keys.includes("`" + event + "`"), `the event ${event} is named`);
-  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<as_of>": "2026-12-22", "<anchor_date>": "2027-03-01", "<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
+  const sample = { "<project_ref>": "acme-launch.v1:eu", "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "2", "<new_start>": "2027-03-01", "<new_due>": "2027-03-05", "<template_artifact_id>": "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b" };
   const all = [];
   for (const form of KEY_FORMS) {
     if (form.includes("<event>")) {
@@ -227,7 +226,7 @@ test("a request key cannot equal the key of a task: a task id holds no colon and
   const TASK_ID_RE = /^[A-Za-z0-9._-]+$/; // the grammar of a task id (the tool agent's set-up check)
   for (const form of KEY_FORMS.slice(1)) {
     const afterReference = form.slice("<project_ref>/".length);
-    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1", "<as_of>": "2026-12-22", "<anchor_date>": "2027-03-01", "<event>": "started" });
+    const sample = fill(afterReference, { "<task_id>": "legal-2", "<work_task_id>": "blog", "<round>": "1", "<new_start>": "2027-03-01", "<new_due>": "", "<event>": "started" });
     assert.ok(!TASK_ID_RE.test(sample), `${form} cannot be a task id (${sample})`);
   }
 });
@@ -374,17 +373,17 @@ test("the flow gives READ PROJECT the template it must check, and the day it rea
   }
 });
 
-test("the project is read through the read request, once per day and round, never through a second set-up", () => {
+// Breaks if a run could act on a list that was read before a release: a start
+// key would answer with the first run of that key.
+test("the project is read anew by every run, through the read request, never through a second set-up", () => {
   const read = section("### READ PROJECT");
   assert.equal((read.match(/request:set_up/g) ?? []).length, 1, "the set-up is asked once");
-  assert.match(read, /`<project_ref>\/request:read:<template_artifact_id>:<as_of>:<round>`/);
-  // A run reused under a key is a run for the same template item: another item gets its own set-up and read,
-  // so the tool agent checks the binding for it.
+  assert.ok(!skill.includes("request:read:"), "the read has no start key");
+  assert.match(read, /members of the read request and no key \(leave `idempotencyKey` out\), so every run starts its own read and never acts on a list from before a release/);
+  assert.match(section("## Start keys"), /The one exception is the read of the project's work items: it carries no key/);
+  // Another template item gets its own set-up, so the tool agent checks the binding for it.
   assert.match(read, /`<project_ref>\/request:set_up:<template_artifact_id>:<round>`/);
-  assert.match(read, /The key holds the template item, the day and the round/);
-  assert.match(read, /members of the read request/);
   assert.match(read, /with the outcome `read` in place of `set_up`/);
-  assert.match(read, /found again by the next run of the same day and never started twice/);
   assert.match(read, /at most eight reads in all/);
   const requests = section("## What you ask the tool agent");
   assert.match(requests, /read the work items \| `request` set to `read`, `project_ref`/);
@@ -440,17 +439,36 @@ test("the move asks for an unknown old date, keeps hand-changed items apart and 
 // The model follows these rules; no step of the flow computes them, so only the
 // wording is pinned here. Breaks if the start rule, the warning or the rule for
 // an item without a day offset is changed or dropped.
-test("the move states which task is not started in this run, the warning, and that an item without an offset is never asked", () => {
+test("a run with a move request starts no task, the warning names every asked task, and an item without an offset is never asked", () => {
   const move = section("## Moving the project's date");
   for (const sentence of [
-    "The dates in the project tool hold until a person releases the change. In the run that asks for a task's new dates, do not start that task. In every later run the dates in `items` count, whatever still waits for a release.",
-    "For each asked task that has a `worker`, a present start date and an item still in `backlog` or `todo`, and whose change is not `rescheduled` yet, the message warns: the task, its present start date, and that its agent starts from that date on unless the change is released before.",
+    "The dates in the project tool hold until a person releases the change. A run that carries a move request starts no task agent, and the message says so. A later run reads the tool anew and starts only by the dates in `items`, whatever still waits for a release.",
+    "For each asked task that has a `worker` and an item still in `backlog` or `todo`, the message warns: the task, its present start date or that it has none, and that until the new dates are in the project tool a later run can start its agent by the dates that are there now.",
     "A task without any day offset is never asked, also when the person names it: say in the message that the template gives it no date to count from, and that its date is changed in the project tool",
   ]) assert.ok(move.includes(sentence), sentence);
+  const tick = section("### TICK");
+  assert.match(tick, /start no agent of a task in this run, neither for the first time nor for a revision: make no run start for the agent of a task, not even under a key that already has a run, leave `started` and `sentBack` empty, and say in the message that no task is started/);
+  assert.match(tick, /in a run that carries a move request, do nothing for it\. Otherwise check the agent/);
+  assert.match(section("## Rejections"), /A run that carries a move request sends nothing back; a later run does\./);
   // The rule for a task without an offset is read before the rule for equal dates, which it would also satisfy.
-  assert.ok(move.indexOf("the task has no day offset") < move.indexOf("every date the template gives already equals the new date"));
+  // Both markers must be there: a missing one has the position -1 and would pass the comparison.
+  const noOffset = move.indexOf("the task has no day offset");
+  const equalDates = move.indexOf("every date the template gives already equals the new date");
+  assert.ok(noOffset >= 0, "the rule for a task without an offset is stated");
+  assert.ok(equalDates >= 0, "the rule for equal dates is stated");
+  assert.ok(noOffset < equalDates);
   assert.match(move, /every task in `apart` that the person says to move and that has a day offset, ask the tool agent/);
   assert.ok(!move.includes("Until the new dates of an asked item are in `items`"), "no guard that a later run cannot keep");
+});
+
+// Breaks if a move asked again while its approval is pending makes a second
+// approval, or if other dates are taken for the same request.
+test("a move request is known by its task and its new dates, and the same one is asked once", () => {
+  const move = section("## Moving the project's date");
+  assert.match(move, /`<project_ref>\/request:reschedule:<task_id>:<new_start>:<new_due>`/);
+  assert.match(move, /the same request is the same start in every run, and a request with other dates is a new one/);
+  assert.match(move, /nothing was asked again: while that run has not ended, the message says for the task `already asked, waiting for approval`/);
+  assert.match(move, /the same change is not asked a second time, so the date is set in the project tool/);
 });
 
 test("the flow wires the new date, the request and the round into the step that starts tasks", () => {

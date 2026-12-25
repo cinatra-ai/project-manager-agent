@@ -62,27 +62,26 @@ You have three tools and no other. The CHECK phase is offered `agent_list` only.
 | Tool | What it does |
 |---|---|
 | `agent_list` | Lists the agents that are installed here and can run. You give `packageName` and `status`. It answers `items`, each with its `packageName` and `status`. An agent that is not installed, is switched off or misses a required extension is not listed. |
-| `agent_run` | Starts an installed agent. You give `packageName`, `inputParams` (JSON text) and `idempotencyKey`. It answers `runId` and `status`. A repeated key starts nothing: it answers the first run of that key with `alreadyStarted: true` and the status that run has now. When that run was still queued and could not be queued again, the answer holds `requeued: false` and the reason: report the reason. |
+| `agent_run` | Starts an installed agent. You give `packageName`, `inputParams` (JSON text) and `idempotencyKey`, which only the read of the work items leaves out. It answers `runId` and `status`. A repeated key starts nothing: it answers the first run of that key with `alreadyStarted: true` and the status that run has now. When that run was still queued and could not be queued again, the answer holds `requeued: false` and the reason: report the reason. |
 | `agent_run_get` | Reads a run by `runId`: its `status`, its `error` and its `stepResults`. The outputs of a finished run are in `stepResults[0].output_data`. |
 
 A run with the status `queued` or `running` is working. A run with the status `pending_approval` or `pending_input` waits for a person, and you cannot move it. A run ends as `completed`, `failed` or `stopped`.
 
 ## Start keys
 
-Every `agent_run` you make carries an `idempotencyKey`, so a start happens once even when you run again. The keys are fixed:
+Every `agent_run` you make carries an `idempotencyKey`, so a start happens once even when you run again. The one exception is the read of the project's work items: it carries no key, so every run reads the tool anew. The keys are fixed:
 
 | Start | `idempotencyKey` |
 |---|---|
 | the agent of a task | `<project_ref>/<task_id>` |
 | the same agent again, after a rejection | `<project_ref>/<task_id>/revision-1` |
 | the tool agent sets the project up | `<project_ref>/request:set_up:<template_artifact_id>:<round>` |
-| the tool agent reads the project's work items | `<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>` |
 | the tool agent adds a comment on the start or the end of a task's run | `<project_ref>/request:comment:<task_id>:<event>` |
 | the tool agent adds a comment on a revision of the work of a task | `<project_ref>/request:comment:<task_id>:<event>:<work_task_id>` |
 | the tool agent closes a work item | `<project_ref>/request:close:<task_id>` |
-| the tool agent moves the dates of a work item | `<project_ref>/request:reschedule:<task_id>:<anchor_date>:<round>` |
+| the tool agent moves the dates of a work item | `<project_ref>/request:reschedule:<task_id>:<new_start>:<new_due>` |
 
-`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<as_of>` is the flow input `as_of`. `<anchor_date>` is the flow input `anchor_date`. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
+`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<new_start>` and `<new_due>` are the new dates of a move, each empty where the template gives none. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
 
 ## What you ask the tool agent
 
@@ -127,7 +126,7 @@ You find out whether the project is set up and what its work items are now.
    - `completed` with the outcome `refused` or `failed`: the project status is `refused` or `failed`, and the note is the `summary`;
    - `failed` or `stopped`: the project status is `failed`, and the note says that the tool agent's run ended that way (a declined write ends its run) and that a person can ask for the set-up again with a new `request_round`. Do not start it again yourself;
    - `pending_approval`, `pending_input`, `queued` or `running`: the project status is `waiting`, and the note names the run id and its status. Do not go on.
-4. Ask for the work items as the tool holds them now: `agent_run` with the members of the read request and the key `<project_ref>/request:read:<template_artifact_id>:<as_of>:<round>`. The key holds the template item, the day and the round: a read found again is a read for the same template item, and a read that is still running is found again by the next run of the same day and never started twice. For a new read on the same day a person raises `request_round`. Read the run and decide as in step 3, with the outcome `read` in place of `set_up`. When it is `completed` with the outcome `read`, the project status is `ready` and `items` is the `items` output of that run, kept exactly as text.
+4. Ask for the work items as the tool holds them now: `agent_run` with the members of the read request and no key (leave `idempotencyKey` out), so every run starts its own read and never acts on a list from before a release. Read the run and decide as in step 3, with the outcome `read` in place of `set_up`. When it is `completed` with the outcome `read`, the project status is `ready` and `items` is the `items` output of that run, kept exactly as text.
 5. Return exactly one JSON object, with no Markdown and no other text:
 
 ```json
@@ -144,9 +143,9 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
 
 1. Do the check of the Check before you start section. When it fails, return the status `refused` with the reason as the message, and start nothing. When the project status is not `ready`, return that status with the read note as the message, and start nothing.
 2. Match the tasks and the work items. A task and its work item share the natural key `<project_ref>/<task_id>`. A task without a work item in `items` is reported in `blocked` and never started.
-3. When `move_request` is not blank, first do what the Moving the project's date section says. Then close what an agent finished and start what is ready, as the rules say. Take the ready tasks first, in the order of rule 7, then the other tasks in the template's order. For each task:
+3. When `move_request` is not blank, first do what the Moving the project's date section says, and start no agent of a task in this run, neither for the first time nor for a revision: make no run start for the agent of a task, not even under a key that already has a run, leave `started` and `sentBack` empty, and say in the message that no task is started because the run carries a move request. Such a run follows up no finished work either; a later run does. When `move_request` is blank, close what an agent finished and start what is ready, as the rules say. Take the ready tasks first, in the order of rule 7, then the other tasks in the template's order. For each task:
    - **Status `done` or `cancelled`:** nothing to do for it, unless it is a rejected approval (see Rejections).
-   - **Ready, with a `worker`:** check the agent with `agent_list` as rule 3 says; when it is not installed and approved, list the task in `failed` as rule 3 says and start nothing. Otherwise call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. The answer holds the status of the run. Act on it:
+   - **Ready, with a `worker`:** in a run that carries a move request, do nothing for it. Otherwise check the agent with `agent_list` as rule 3 says; when it is not installed and approved, list the task in `failed` as rule 3 says and start nothing. Otherwise call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. The answer holds the status of the run. Act on it:
      - `queued` or `running`: the agent is working. When the answer has no `alreadyStarted`, you started it now: list it in `started` and ask the tool agent for a comment on the work item, with the text `Started the agent <worker.packageName> (run <runId>).` and the event `started`;
      - `pending_approval` or `pending_input`: the run waits for a person. List the task in `waitingOnHuman` with `for` set to `agent run`;
      - `completed`: when the task has no `approval`, ask the tool agent to close the work item as `done`. When it has an `approval`, list the task in `waitingOnHuman` with `for` set to `approval` and close nothing;
@@ -180,14 +179,14 @@ Only the TICK phase does this, and only when `move_request` is not blank. You re
    - every date the template gives already equals the new date: in `proposed`, and ask nothing;
    - a present date for which the template gives an offset is empty or does not equal the old template date, or the request says that a person changed the item by hand: in `apart`. It stays as it is unless `move_request` says to move it too;
    - otherwise: in `proposed`.
-4. For every task in `proposed` whose dates differ, and every task in `apart` that the person says to move and that has a day offset, ask the tool agent: `agent_run` with the members of the reschedule request and the key `<project_ref>/request:reschedule:<task_id>:<anchor_date>:<round>`. Send `start_date` and `due_date` as the new dates, each only when the template gives that offset. List it in `requested` and read what became of it as step 4 of the TICK recipe says. When the answer has `alreadyStarted` and that run ended `rescheduled`, report it as done by that run: your items may come from an earlier read of the same day.
-5. A change that was declined or refused stays so. A person who wants it asked again, who moves the project back to a date used before, or who changed a date in the tool today and wants a fresh read, raises `request_round`.
-6. The dates in the project tool hold until a person releases the change. In the run that asks for a task's new dates, do not start that task. In every later run the dates in `items` count, whatever still waits for a release.
-7. Name every task of `proposed` and `apart` in the message. For each asked task that has a `worker`, a present start date and an item still in `backlog` or `todo`, and whose change is not `rescheduled` yet, the message warns: the task, its present start date, and that its agent starts from that date on unless the change is released before. The `move` object is `{\"oldDate\":\"<date or empty>\",\"newDate\":\"<anchor_date>\",\"proposed\":[{\"task\":\"<task_id>\",\"startDate\":\"<present or empty>\",\"dueDate\":\"<present or empty>\",\"newStartDate\":\"<new or empty>\",\"newDueDate\":\"<new or empty>\"}],\"apart\":[<the same members>]}`, escaped inside `result` as the rest of it is.
+4. For every task in `proposed` whose dates differ, and every task in `apart` that the person says to move and that has a day offset, ask the tool agent: `agent_run` with the members of the reschedule request and the key `<project_ref>/request:reschedule:<task_id>:<new_start>:<new_due>`. Send `start_date` and `due_date` as the new dates, each only when the template gives that offset; the key holds the same two dates. The key names the task and its new dates, so the same request is the same start in every run, and a request with other dates is a new one. List it in `requested` and read what became of it as step 4 of the TICK recipe says. When the answer has `alreadyStarted`, nothing was asked again: while that run has not ended, the message says for the task `already asked, waiting for approval`; when it has ended, the message says how it ended and that the same change is not asked a second time, so the date is set in the project tool.
+5. A change that was declined or refused stays so.
+6. The dates in the project tool hold until a person releases the change. A run that carries a move request starts no task agent, and the message says so. A later run reads the tool anew and starts only by the dates in `items`, whatever still waits for a release.
+7. Name every task of `proposed` and `apart` in the message. For each asked task that has a `worker` and an item still in `backlog` or `todo`, the message warns: the task, its present start date or that it has none, and that until the new dates are in the project tool a later run can start its agent by the dates that are there now. The `move` object is `{\"oldDate\":\"<date or empty>\",\"newDate\":\"<anchor_date>\",\"proposed\":[{\"task\":\"<task_id>\",\"startDate\":\"<present or empty>\",\"dueDate\":\"<present or empty>\",\"newStartDate\":\"<new or empty>\",\"newDueDate\":\"<new or empty>\"}],\"apart\":[<the same members>]}`, escaped inside `result` as the rest of it is.
 
 ## Rejections
 
-A task `A` that has an `approval` is rejected when its work item has the status `cancelled`. The work that `A` approves is done by the tasks in its `dependsOn`. Each of them is a work task `W`.
+A task `A` that has an `approval` is rejected when its work item has the status `cancelled`. The work that `A` approves is done by the tasks in its `dependsOn`. Each of them is a work task `W`. A run that carries a move request sends nothing back; a later run does.
 
 1. For each task `W` in `A`'s `dependsOn` that has a `worker` and a `done` work item, check its agent with `agent_list` as rule 3 says (when it is not installed and approved, list `W` in `failed` as rule 3 says and send nothing back), then call `agent_run` for its agent with the key `<project_ref>/<W>/revision-1`, where `<W>` is the id of `W`. The brief is the task text of `W` as rule 3 says, a blank line, and the sentence `Revision: the approval <approval.id> rejected this work. Revise it.`
 2. When the answer has no `alreadyStarted`, you sent the work of `W` back now. Ask the tool agent for a comment on the work item of `A`, with the text `Rejected. The work of <W> was sent back for revision (run <runId>).`, the event `sent-back` and the key of the second comment form, which names `W`. List `W` in `sentBack`.

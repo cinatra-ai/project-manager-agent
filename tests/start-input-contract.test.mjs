@@ -83,7 +83,8 @@ test("request_round starts at 1 and lets a person ask the tool agent afresh", ()
   const input = inputOf("request_round");
   assert.equal(input.default, "1");
   assert.match(input.description, /declined/);
-  assert.match(input.description, /same day/);
+  // The read of the work items carries no start key, so no round is needed to read them anew.
+  assert.doesNotMatch(input.description, /same day/);
   assert.match(input.description, /1 to 10 letters or digits/);
   // The round is part of a start key, so it follows the check of the skill: letters and digits, up to 10.
   assert.match(input.default, /^[A-Za-z0-9]{1,10}$/);

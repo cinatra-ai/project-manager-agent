@@ -58,7 +58,7 @@
       "title": "request_round",
       "type": "string",
       "default": "1",
-      "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, after the set-up failed, or to read the project's work items again on the same day."
+      "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, or after the set-up failed."
     },
     {
       "title": "cinatra_run_id",
@@ -852,7 +852,7 @@
           "title": "request_round",
           "type": "string",
           "default": "1",
-          "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, after the set-up failed, or to read the project's work items again on the same day."
+          "description": "Optional: the number of the round of requests to the agent of the project tool: 1 to 10 letters or digits. Leave it as 1. Enter 2, then 3, and so on, to ask afresh: after a person declined a write of the set-up, or after the set-up failed."
         },
         {
           "title": "cinatra_run_id",
