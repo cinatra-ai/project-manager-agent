@@ -22,7 +22,7 @@ test("the only dependency edge is the project template item type", () => {
     {
       packageName: TEMPLATE_TYPE_PACKAGE,
       edgeType: "runtime",
-      versionConstraint: { kind: "semver-range", range: "^0.1.0" },
+      versionConstraint: { kind: "semver-range", range: "^0.2.0" },
       requirement: "required",
       kind: "artifact",
     },

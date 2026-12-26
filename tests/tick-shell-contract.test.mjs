@@ -59,11 +59,11 @@ const section = (heading) => {
 
 // --- the flow ---------------------------------------------------------------
 
-test("the flow is start -> read_template -> the check -> workspace -> the binding -> read_project -> tick -> end", () => {
-  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "check_template", "check_gate", "check_refused", "read_workspace", "workspace_check", "workspace_gate", "workspace_refused", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
+test("the flow is start -> read_template -> the check -> stored binding -> workspace -> the binding -> read_project -> tick -> end", () => {
+  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "check_template", "check_gate", "check_refused", "read_binding", "agent_check", "agent_gate", "agent_refused", "read_workspace", "workspace_check", "workspace_gate", "workspace_refused", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
   assert.deepEqual(
     oas.control_flow_connections.map((e) => `${e.from_node.$component_ref}->${e.to_node.$component_ref}`),
-    ["start->read_template", "read_template->check_template", "check_template->check_gate", "check_gate->read_workspace", "check_gate->check_refused", "check_refused->end", "read_workspace->workspace_check", "workspace_check->workspace_gate", "workspace_gate->bind_project", "workspace_gate->workspace_refused", "workspace_refused->end", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
+    ["start->read_template", "read_template->check_template", "check_template->check_gate", "check_gate->read_binding", "check_gate->check_refused", "check_refused->end", "read_binding->agent_check", "agent_check->agent_gate", "agent_gate->read_workspace", "agent_gate->agent_refused", "agent_refused->end", "read_workspace->workspace_check", "workspace_check->workspace_gate", "workspace_gate->bind_project", "workspace_gate->workspace_refused", "workspace_refused->end", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
   );
   assert.deepEqual(oas.outputs, [{ title: "result", type: "string" }]);
 });
@@ -416,6 +416,7 @@ test("workspace uses a fresh read of the tool agent and waits for its outputs", 
   assert.match(step.data.user, /PHASE: WORKSPACE/);
   assert.ok(step.data.user.includes("{{ cinatra_run_id }}"));
   const recipe = section("### WORKSPACE");
+  assert.ok(recipe.includes("Copy the workspace exactly only for a `completed` run with outcome `read`. Otherwise leave it empty."));
   for (const term of ["agent_run", "workspace", "project_ref", "the key `<project_ref>/request:workspace:<cinatra_run_id>`", "`idempotencyKey`", "agent_run_get", "at most eight reads in all", "stepResults[0].output_data", "summary"]) {
     assert.ok(recipe.includes(term), term);
   }

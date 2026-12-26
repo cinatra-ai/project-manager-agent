@@ -34,7 +34,7 @@ const fed = (from, output, to, input) => flow.data_flow_connections.some(
 );
 
 // --- an evaluator for the check's template ------------------------------------
-// It evaluates the constructs the check uses (conditions, type checks, trim, length, prefix slices, output)
+// It evaluates the constructs the check uses (conditions, type checks, trim, length, slices, assignments, loops, output)
 // and refuses any other, so a template that grows one fails loudly here.
 function renderTemplate(source, vars) {
   const tokens = [];
@@ -56,7 +56,15 @@ function renderTemplate(source, vars) {
   const toJs = (expr) => {
     const js = expr.trim().replace(/==/g, "===")
       .replace(/([\w.]+) is string/g, '(typeof $1 === "string")')
-      .replace(/(\w+) is mapping/g, 'isMapping($1)')
+      .replace(/([\w.]+(?:\[0\])?) is mapping/g, 'isMapping($1)')
+      .replace(/items is not mapping/g, '!isMapping(items)')
+      .replace(/items is not string/g, '(typeof items !== "string")')
+      .replace(/items is sequence/g, 'Array.isArray(items)')
+      .replace(/items\|length/g, "items.length")
+      .replace(/([\w.]+)\[(loop.index - 75|loop.index0)?:(loop.index0?)\]/g, (_, name, start, end) =>
+        'Array.from(' + name + ').slice(' + (start || "0") + ', ' + end + ').join("")')
+      .replace(/([\w.]+)\[-75:\]/g, 'Array.from($1).slice(-75).join("")')
+      .replace(/^(.+) if (.+) else (.+)$/, '($2 ? $1 : $3)')
       .replace(/([\w.]+)\|trim\|length/g, "$1.trim().length")
       .replace(/([\w.]+)\[:(\d+)\]/g, 'Array.from($1).slice(0, $2).join("")')
       .replace(/\band\b/g, "&&");
@@ -74,6 +82,25 @@ function renderTemplate(source, vars) {
       if (t.kind === "comment") { i += 1; continue; }
       if (t.kind === "output") { out += String(evaluate(inner(t.raw)) ?? ""); i += 1; continue; }
       const tag = inner(t.raw);
+      const assignment = /^set (\w+) = (.+)$/.exec(tag);
+      if (assignment) {
+        assert.equal(from, 0, "assign only at top level");
+        vars[assignment[1]] = evaluate(assignment[2]);
+        i += 1;
+        continue;
+      }
+      const loop = /^for _ in (.+)$/.exec(tag);
+      if (loop) {
+        const end = tokens.findIndex((t, j) => j > i && t.kind === "tag" && inner(t.raw) === "endfor");
+        assert.ok(end > i);
+        for (const index0 of Array.from(evaluate(loop[1])).keys()) {
+          vars.loop = { index0, index: index0 + 1 };
+          run(i + 1, end);
+        }
+        delete vars.loop;
+        i = end + 1;
+        continue;
+      }
       if (!tag.startsWith("if ")) throw new Error(`unsupported tag: ${tag}`);
       let end = -1;
       const parts = [{ cond: tag.slice(3), from: i + 1 }];
@@ -117,7 +144,7 @@ test("the template and input check runs before the binding, and its refusal ends
   assert.deepEqual(toStep("read_template"), ["check_template"]);
   assert.deepEqual(toStep("check_template"), ["check_gate"]);
   assert.deepEqual(nodes.check_gate.mapping, { ok: "ok" });
-  assert.deepEqual(toStep("check_gate", "ok"), ["read_workspace"]);
+  assert.deepEqual(toStep("check_gate", "ok"), ["read_binding"]);
   assert.deepEqual(toStep("check_gate", "default"), ["check_refused"]);
   assert.deepEqual(toStep("check_refused"), ["end"]);
   const refuse = nodes.check_refused;
@@ -162,8 +189,67 @@ test("the check is a model step that asks no tool agent: it is offered the agent
   assert.match(recipe, /\{"check": "ok"\}/);
 });
 
-test("the binding comes after the workspace read and before setup", () => {
-  assert.deepEqual(toStep("check_gate", "ok"), ["read_workspace"]);
+test("read the stored binding before any workspace request", () => {
+  const read = nodes.read_binding;
+  assert.equal(read.component_type, "ApiNode");
+  assert.equal(read.url, PASSTHROUGH);
+  assert.equal(read.data.tool, "objects_list");
+  assert.deepEqual(read.data.input, { type: BINDING_TYPE, externalIds: ["project-binding:{{ project_ref }}"] });
+  assert.equal(read.data.agent_run_id, "{{ cinatra_run_id }}");
+  assert.deepEqual(read.outputs.map(o => o.title), ["items"]);
+  assert.ok(fed("start", "project_ref", "read_binding", "project_ref"));
+  assert.ok(fed("start", "cinatra_run_id", "read_binding", "cinatra_run_id"));
+  assert.deepEqual(toStep("read_binding"), ["agent_check"]);
+  assert.equal(nodes.agent_check.component_type, "PluginTemplateNode");
+  assert.ok(fed("read_binding", "items", "agent_check", "items"));
+  for (const key of ["project_ref", "tool_agent"]) assert.ok(fed("start", key, "agent_check", key));
+  assert.deepEqual(toStep("agent_check"), ["agent_gate"]);
+  assert.ok(fed("agent_check", "output", "agent_gate", "check"));
+  assert.deepEqual(nodes.agent_gate.mapping, { ok: "ok" });
+  assert.deepEqual(toStep("agent_gate", "ok"), ["read_workspace"]);
+  assert.deepEqual(toStep("agent_gate", "default"), ["agent_refused"]);
+  assert.ok(fed("agent_check", "output", "agent_refused", "sentence"));
+  assert.equal(nodes.agent_refused.data.tool, "run_refuse");
+  assert.deepEqual(nodes.agent_refused.data.input, { sentence: "{{ sentence }}" });
+  assert.deepEqual(toStep("agent_refused"), ["end"]);
+});
+
+function beforeWorkspace(items, tool_agent = runOf.tool_agent) {
+  const result = renderTemplate(nodes.agent_check.template, { items, project_ref: runOf.project_ref, tool_agent });
+  const [next] = toStep("agent_gate", nodes.agent_gate.mapping[result] ?? "default");
+  if (result === "ok") assert.equal(next, "read_workspace");
+  else assert.deepEqual([...reachableFrom(next)], ["agent_refused", "end"]);
+  return result;
+}
+
+test("another tool agent is refused without starting it", () => {
+  const other = "@cinatra-ai/jira-agent";
+  const sentence = beforeWorkspace([{ data: stored }], other);
+  assert.match(sentence, /^The project acme-launch is bound to .*; it never moves to another one\.$/);
+  assert.equal(sentence, check(false, stored, { ...runOf, tool_agent: other }));
+});
+
+test("an absent binding or matching agent allows the workspace request", () => {
+  assert.equal(beforeWorkspace([]), "ok");
+  assert.equal(beforeWorkspace([{ data: stored }]), "ok");
+});
+
+test("a failed read or missing text tool agent stops before the workspace request", () => {
+  for (const items of [null, {}, "", "[]", 42, [null], [{}], [{ data: {} }], [{ data: { toolAgent: 42 } }], [{ data: { toolAgent: " " } }]]) {
+    assert.equal(beforeWorkspace(items), "The project binding could not be read. Nothing was changed.");
+  }
+});
+
+test("workspace refusals distinguish long names with the same prefix", () => {
+  const prefix = "🌐".repeat(100);
+  for (const suffix of ["", prefix]) {
+    const sentence = check(false, { ...stored, toolWorkspace: prefix + "A" + suffix }, { ...runOf, workspace: prefix + "B" + suffix });
+    assert.match(sentence, /^This project belongs to the workspace .*A.*, but its tool now points to .*B.*\. Nothing was changed\.$/);
+    assert.ok(sentence.length <= SENTENCE_MAX);
+  }
+});
+
+test("the binding save comes after the workspace read and before setup", () => {
   assert.deepEqual(toStep("read_workspace"), ["workspace_check"]);
   assert.deepEqual(toStep("workspace_check"), ["workspace_gate"]);
   assert.deepEqual(toStep("workspace_gate", "ok"), ["bind_project"]);
@@ -303,6 +389,10 @@ test("repeat setup reaches the setup request only in the recorded workspace", ()
       assert.ok(!reachableFrom(next).has("tick"));
     }
   }
+});
+
+test("a partial record after saving fails the binding comparison", () => {
+  assert.equal(check(false, { toolWorkspace: "old" }), "The project binding could not be read. Nothing was changed.");
 });
 
 test("a stored binding must already name its workspace", () => {

@@ -15,7 +15,7 @@ You run a project. The plan is a Cinatra project template: tasks with due days, 
 
 ## The project binding
 
-After CHECK passes, WORKSPACE asks the tool agent for its current workspace. If it cannot be read, the run stops without saving anything. The flow saves the project binding record only if it is absent. Only a run whose CHECK phase answered `ok` saves it. The record holds the project reference, template item, tool agent, workspace and project manager. If any value differs or the record lacks a workspace, the flow refuses the run before set-up. Never start a project again under another project reference to get past a binding: a person decides.
+After CHECK passes, the flow reads the project binding without creating it. If the read fails or a stored binding does not name the supplied tool agent, the run stops before asking any tool agent. Otherwise WORKSPACE asks the tool agent for its current workspace. If it cannot be read, the run stops without saving anything. The flow saves the project binding record only if it is absent. Only a run whose CHECK phase answered `ok` saves it. The record holds the project reference, template item, tool agent, workspace and project manager. If any value differs or the record lacks a workspace, the flow refuses the run before set-up. Never start a project again under another project reference to get past a binding: a person decides.
 
 ## Rules for every project
 
