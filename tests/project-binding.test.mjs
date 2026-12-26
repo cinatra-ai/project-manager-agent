@@ -1,6 +1,6 @@
 // The project binding (cinatra#6285). A project stays on the template item, the
-// tool agent and the project manager it was first set up with. Before it asks
-// any tool agent, every run saves the project binding record
+// tool agent and the project manager it was first set up with. After reading
+// the tool's workspace, every run saves the project binding record
 // (`@cinatra-ai/project-template-artifacts:project-binding`) ONLY IF ABSENT:
 // the first run of a project reference writes it; every later run gets the
 // stored record back unchanged (`isNew: false`), and of two runs at the same
@@ -34,7 +34,7 @@ const fed = (from, output, to, input) => flow.data_flow_connections.some(
 );
 
 // --- an evaluator for the check's template ------------------------------------
-// It evaluates the constructs the check uses (if/elif/else, `==`, `and`, output)
+// It evaluates the constructs the check uses (conditions, type checks, trim, length, prefix slices, output)
 // and refuses any other, so a template that grows one fails loudly here.
 function renderTemplate(source, vars) {
   const tokens = [];
@@ -54,11 +54,18 @@ function renderTemplate(source, vars) {
   }
   const inner = (raw) => raw.slice(2, -2).replace(/^-/, "").replace(/-$/, "").trim();
   const toJs = (expr) => {
-    const js = expr.trim().replace(/\band\b/g, "&&").replace(/==/g, "===");
+    const js = expr.trim().replace(/==/g, "===")
+      .replace(/([\w.]+) is string/g, '(typeof $1 === "string")')
+      .replace(/(\w+) is mapping/g, 'isMapping($1)')
+      .replace(/([\w.]+)\|trim\|length/g, "$1.trim().length")
+      .replace(/([\w.]+)\[:(\d+)\]/g, 'Array.from($1).slice(0, $2).join("")')
+      .replace(/\band\b/g, "&&");
     if (/[|~]|\bor\b|\bnot\b/.test(js.replace(/"[^"]*"/g, '""'))) throw new Error(`unsupported template construct: ${expr}`);
     return js;
   };
-  const evaluate = (expr) => new Function("scope", `with (scope) { return (${toJs(expr)}); }`)(vars);
+  const evaluate = (expr) => new Function("scope", `with (scope) { return (${toJs(expr)}); }`)({
+    ...vars, isMapping: (x) => x !== null && typeof x === "object" && !Array.isArray(x),
+  });
   let out = "";
   function run(from, to) {
     for (let i = from; i < to;) {
@@ -89,8 +96,8 @@ function renderTemplate(source, vars) {
   return out;
 }
 
-const runOf = { project_ref: "acme-launch", template_artifact_id: "tmpl-1", tool_agent: "@cinatra-ai/plane-agent" };
-const stored = { externalId: "project-binding:acme-launch", projectRef: "acme-launch", templateArtifactId: "tmpl-1", toolAgent: "@cinatra-ai/plane-agent", projectManager: PM };
+const runOf = { workspace: "old", project_ref: "acme-launch", template_artifact_id: "tmpl-1", tool_agent: "@cinatra-ai/plane-agent" };
+const stored = { toolWorkspace: "old", externalId: "project-binding:acme-launch", projectRef: "acme-launch", templateArtifactId: "tmpl-1", toolAgent: "@cinatra-ai/plane-agent", projectManager: PM };
 const check = (isNew, data, run = runOf) => renderTemplate(nodes.bind_check.template, { ...run, isNew, data });
 
 // Every step reachable from one step.
@@ -110,7 +117,7 @@ test("the template and input check runs before the binding, and its refusal ends
   assert.deepEqual(toStep("read_template"), ["check_template"]);
   assert.deepEqual(toStep("check_template"), ["check_gate"]);
   assert.deepEqual(nodes.check_gate.mapping, { ok: "ok" });
-  assert.deepEqual(toStep("check_gate", "ok"), ["bind_project"]);
+  assert.deepEqual(toStep("check_gate", "ok"), ["read_workspace"]);
   assert.deepEqual(toStep("check_gate", "default"), ["check_refused"]);
   assert.deepEqual(toStep("check_refused"), ["end"]);
   const refuse = nodes.check_refused;
@@ -124,12 +131,12 @@ test("the template and input check runs before the binding, and its refusal ends
 test("a first run refused by the check leaves no binding, and the next valid run binds", () => {
   // The refusal road never reaches the save, nor any step that asks a tool agent.
   const refused = reachableFrom("check_refused");
-  for (const step of ["bind_project", "bind_check", "read_project", "tick"]) {
+  for (const step of ["read_workspace", "bind_project", "bind_check", "read_project", "tick"]) {
     assert.ok(!refused.has(step), `a refused check reaches ${step}`);
   }
   // The save has one way in: the check answered exactly ok.
   const into = flow.control_flow_connections.filter((e) => e.to_node.$component_ref === "bind_project");
-  assert.deepEqual(into.map((e) => [e.from_node.$component_ref, e.from_branch]), [["check_gate", "ok"]]);
+  assert.deepEqual(into.map((e) => [e.from_node.$component_ref, e.from_branch]), [["workspace_gate", "ok"]]);
   // No other step writes a binding, so a refused first run leaves none and the
   // next run that passes the check finds the record absent and writes it.
   const savers = Object.values(nodes).filter((n) => n.data?.input?.typeHint === BINDING_TYPE);
@@ -155,8 +162,11 @@ test("the check is a model step that asks no tool agent: it is offered the agent
   assert.match(recipe, /\{"check": "ok"\}/);
 });
 
-test("the binding comes after the check and before any tool agent is asked", () => {
-  assert.deepEqual(toStep("check_gate", "ok"), ["bind_project"]);
+test("the binding comes after the workspace read and before setup", () => {
+  assert.deepEqual(toStep("check_gate", "ok"), ["read_workspace"]);
+  assert.deepEqual(toStep("read_workspace"), ["workspace_check"]);
+  assert.deepEqual(toStep("workspace_check"), ["workspace_gate"]);
+  assert.deepEqual(toStep("workspace_gate", "ok"), ["bind_project"]);
   assert.deepEqual(toStep("bind_project"), ["bind_check"]);
   assert.deepEqual(toStep("bind_check"), ["bind_gate"]);
   assert.deepEqual(nodes.bind_gate.mapping, { ok: "ok" });
@@ -178,6 +188,7 @@ test("every run saves the binding record only if it is absent, without a model",
       externalId: "project-binding:{{ project_ref }}",
       projectRef: "{{ project_ref }}",
       templateArtifactId: "{{ template_artifact_id }}",
+      toolWorkspace: "{{ workspace }}",
       toolAgent: "{{ tool_agent }}",
       projectManager: PM,
     },
@@ -209,7 +220,6 @@ test("the check refuses another template item, tool agent, project manager or pr
     ["tool agent", { ...stored, toolAgent: "@cinatra-ai/jira-agent" }],
     ["project manager", { ...stored, projectManager: "@cinatra-ai/other-manager-agent" }],
     ["project", { ...stored, projectRef: "acme-other" }],
-    ["record without its fields", {}],
   ]) {
     const sentence = check(false, data);
     assert.notEqual(sentence, "ok", `another ${what} is refused`);
@@ -221,9 +231,20 @@ test("the check refuses another template item, tool agent, project manager or pr
 
 test("the refusal fits the bounds of a stated refusal at the largest values", () => {
   const big = "x".repeat(64);
-  const sentence = check(false, { ...stored, projectRef: big, templateArtifactId: big, toolAgent: `@cinatra-ai/${"t".repeat(52)}`, projectManager: `@cinatra-ai/${"m".repeat(52)}` },
-    { project_ref: big, template_artifact_id: big, tool_agent: `@cinatra-ai/${"t".repeat(52)}` });
-  assert.ok(sentence.length <= SENTENCE_MAX, `${sentence.length} characters`);
+  const workspace = "🌐".repeat(SENTENCE_MAX);
+  const run = { workspace, project_ref: big, template_artifact_id: big, tool_agent: `@cinatra-ai/${"t".repeat(52)}` };
+  const data = { ...stored, toolWorkspace: workspace, projectRef: big, templateArtifactId: big, toolAgent: run.tool_agent };
+  const refusals = [
+    [check(false, { ...data, projectManager: `@cinatra-ai/${"m".repeat(52)}` }, run), "The project "],
+    [check(false, { ...data, toolWorkspace: "" }, run), "This project has no recorded workspace."],
+    [check(false, { ...data, toolWorkspace: workspace + "1" }, run), "This project belongs to the workspace 🌐"],
+    [renderTemplate(nodes.workspace_check.template, { workspace: "", summary: workspace }),
+      "The workspace of the project tool could not be read. Nothing was changed. 🌐"],
+  ];
+  for (const [sentence, prefix] of refusals) {
+    assert.ok(sentence.startsWith(prefix), sentence);
+    assert.ok(sentence.length <= SENTENCE_MAX, `${prefix} (${sentence.length} characters)`);
+  }
 });
 
 test("a refused binding fails the run with the check's sentence, through the stated refusal", () => {
@@ -240,6 +261,53 @@ test("the skill states the binding, and that the project manager never gets past
   assert.match(skill, /## The project binding/);
   assert.match(skill, /saves the project binding record only if it is absent/);
   assert.match(skill, /Only a run whose CHECK phase answered `ok` saves it/);
-  assert.match(skill, /refuses the run in one sentence before you are asked/);
+  assert.match(skill, /refuses the run before set-up/);
   assert.match(skill, /Never start a project again under another project reference to get past a binding: a person decides/);
+});
+
+test("each workspace read feeds the check, save and comparison", () => {
+  for (const name of ["tool_agent", "project_ref", "cinatra_run_id"]) assert.ok(fed("start", name, "read_workspace", name));
+  for (const id of ["workspace_check", "bind_project", "bind_check"]) {
+    assert.ok(fed("read_workspace", "workspace", id, "workspace"));
+  }
+  assert.ok(fed("read_workspace", "summary", "workspace_check", "summary"));
+  assert.equal(nodes.workspace_check.component_type, "PluginTemplateNode");
+  assert.ok(fed("workspace_check", "output", "workspace_gate", "check"));
+  assert.deepEqual(nodes.workspace_gate.mapping, { ok: "ok" });
+  assert.deepEqual(toStep("workspace_gate", "default"), ["workspace_refused"]);
+  assert.ok(fed("workspace_check", "output", "workspace_refused", "sentence"));
+  assert.equal(nodes.workspace_refused.data.tool, "run_refuse");
+  assert.deepEqual(toStep("workspace_refused"), ["end"]);
+});
+
+test("an unreadable workspace stops before saving and includes only a nonblank text summary", () => {
+  const read = (workspace, summary) => renderTemplate(nodes.workspace_check.template, { workspace, summary });
+  const reason = "The workspace of the project tool could not be read. Nothing was changed.";
+  for (const value of ["", "  ", null, 42, {}]) {
+    assert.equal(read(value, value), reason);
+    assert.equal(read(value, "Access denied."), reason + " Access denied.");
+  }
+});
+
+test("repeat setup reaches the setup request only in the recorded workspace", () => {
+  for (const workspace of ["old", "new"]) {
+    assert.equal(renderTemplate(nodes.workspace_check.template, { workspace, summary: null }), "ok");
+    const result = check(false, stored, { ...runOf, workspace });
+    const [next] = toStep("bind_gate", nodes.bind_gate.mapping[result] ?? "default");
+    if (workspace === "old") {
+      assert.equal(next, "read_project");
+    } else {
+      assert.equal(result, "This project belongs to the workspace old, but its tool now points to new. Nothing was changed.");
+      assert.equal(next, "bind_refused");
+      assert.ok(!reachableFrom(next).has("read_project"));
+      assert.ok(!reachableFrom(next).has("tick"));
+    }
+  }
+});
+
+test("a stored binding must already name its workspace", () => {
+  const { toolWorkspace, ...missing } = stored;
+  for (const data of [missing, {}, null, { ...stored, toolWorkspace: "  " }, { ...stored, toolWorkspace: 42 }]) {
+    assert.equal(check(false, data), "This project has no recorded workspace. Nothing was changed.");
+  }
 });
