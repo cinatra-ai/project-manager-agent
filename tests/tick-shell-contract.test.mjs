@@ -389,6 +389,17 @@ test("the project is read anew by every run, through the read request, never thr
   assert.match(requests, /A read creates and changes nothing and waits for nobody/);
 });
 
+test("WORKSPACE and READ PROJECT wait on each of at most eight tool agent reads", () => {
+  for (const phase of ["WORKSPACE", "READ PROJECT"]) {
+    const recipe = section(`### ${phase}`);
+    const match = recipe.match(/`agent_run_get`.*Pass `waitMs` set to `(\d+)` on every read.*at most eight reads in all/);
+    assert.ok(match, phase);
+    const waitMs = Number(match[1]);
+    assert.ok(waitMs >= 1000 && waitMs <= 30000, phase);
+    assert.equal(waitMs, 20000, phase);
+  }
+});
+
 test("a completed request run is not called done before its outcome is read", () => {
   assert.match(section("## What you ask the tool agent"), /A run can be `completed` and still carry the outcome `refused` or `failed`: always read the `outcome` of a completed run/);
   const tick = section("### TICK");

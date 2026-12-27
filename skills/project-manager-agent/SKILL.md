@@ -62,7 +62,7 @@ You have three tools and no other. The CHECK phase is offered `agent_list` only.
 |---|---|
 | `agent_list` | Lists the agents that are installed here and can run. You give `packageName` and `status`. It answers `items`, each with its `packageName` and `status`. An agent that is not installed, is switched off or misses a required extension is not listed. |
 | `agent_run` | Starts an installed agent. You give `packageName`, `inputParams` (JSON text) and `idempotencyKey`, which only the read of the work items leaves out. It answers `runId` and `status`. A repeated key starts nothing: it answers the first run of that key with `alreadyStarted: true` and the status that run has now. When that run was still queued and could not be queued again, the answer holds `requeued: false` and the reason: report the reason. |
-| `agent_run_get` | Reads a run by `runId`: its `status`, its `error` and its `stepResults`. The outputs of a finished run are in `stepResults[0].output_data`. |
+| `agent_run_get` | Reads a run by `runId`: its `status`, its `error` and its `stepResults`. With optional `waitMs` (an integer from 1000 to 30000 milliseconds), it checks every two seconds until the run ends, needs a person or reaches the time limit, then returns the latest status. The outputs of a finished run are in `stepResults[0].output_data`. |
 
 A run with the status `queued` or `running` is working. A run with the status `pending_approval` or `pending_input` waits for a person, and you cannot move it. A run ends as `completed`, `failed` or `stopped`.
 
@@ -117,7 +117,7 @@ When the check is not `ok`, the flow ends the run with that line: no binding is 
 ### WORKSPACE
 
 1. Call `agent_run` once with `packageName` set to `tool_agent`. Send only the JSON text `{"request":"workspace","project_ref":"<project_ref>"}` in `inputParams`, using the given project reference. Use the key `<project_ref>/request:workspace:<cinatra_run_id>` as `idempotencyKey`.
-2. Call `agent_run_get` with the returned `runId`. While the status is `queued` or `running`, read it again, at most eight reads in all.
+2. Call `agent_run_get` with the returned `runId`. Pass `waitMs` set to `20000` on every read. While the status is `queued` or `running`, read it again, at most eight reads in all.
 3. Return only `{"workspace":"","summary":""}` with the values from `stepResults[0].output_data`. Copy the workspace exactly only for a `completed` run with outcome `read`. Otherwise leave it empty. Copy the tool agent's summary even for a refusal or failure. Leave missing or non-text values empty.
 
 ### READ PROJECT
@@ -126,7 +126,7 @@ You find out whether the project is set up and what its work items are now.
 
 1. Do the check of the Check before you start section. When it fails, the project status is `refused`, `items` is `[]`, the note names the reason, and you stop.
 2. Ask the tool agent to set the project up: `agent_run` with the set-up members and the key `<project_ref>/request:set_up:<template_artifact_id>:<round>`. The first start of this key sets the project up. A later start only finds that run again; another template item has another key, so the tool agent checks the project's binding for it.
-3. Read the run with `agent_run_get`. While its status is `queued` or `running`, read it again, at most eight reads in all. Then decide:
+3. Read the run with `agent_run_get`. Pass `waitMs` set to `20000` on every read. While its status is `queued` or `running`, read it again, at most eight reads in all. Then decide:
    - `completed` with the outcome `set_up`: go on with step 4;
    - `completed` with the outcome `refused` or `failed`: the project status is `refused` or `failed`, and the note is the `summary`;
    - `failed` or `stopped`: the project status is `failed`, and the note says that the tool agent's run ended that way (a declined write ends its run) and that a person can ask for the set-up again with a new `request_round`. Do not start it again yourself;
