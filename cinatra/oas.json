@@ -35,7 +35,8 @@
     {
       "title": "as_of",
       "type": "string",
-      "description": "Enter the date in YYYY-MM-DD format for deciding which project tasks are ready to run."
+      "default": "",
+      "description": "Optional: the date for deciding which project tasks are ready to run, in YYYY-MM-DD format. Leave blank to work for the day of the run, for example on a repeated schedule."
     },
     {
       "title": "tool_agent",
@@ -84,6 +85,9 @@
     },
     {
       "$component_ref": "check_refused"
+    },
+    {
+      "$component_ref": "work_day"
     },
     {
       "$component_ref": "read_binding"
@@ -164,14 +168,24 @@
     },
     {
       "component_type": "ControlFlowEdge",
-      "name": "check_gate_ok_to_read_binding",
+      "name": "check_gate_ok_to_work_day",
       "from_node": {
         "$component_ref": "check_gate"
       },
       "to_node": {
-        "$component_ref": "read_binding"
+        "$component_ref": "work_day"
       },
       "from_branch": "ok"
+    },
+    {
+      "component_type": "ControlFlowEdge",
+      "name": "work_day_to_read_binding",
+      "from_node": {
+        "$component_ref": "work_day"
+      },
+      "to_node": {
+        "$component_ref": "read_binding"
+      }
     },
     {
       "component_type": "ControlFlowEdge",
@@ -686,11 +700,11 @@
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_as_of_to_read_project_as_of",
+      "name": "work_day_output_to_read_project_as_of",
       "source_node": {
-        "$component_ref": "start"
+        "$component_ref": "work_day"
       },
-      "source_output": "as_of",
+      "source_output": "output",
       "destination_node": {
         "$component_ref": "read_project"
       },
@@ -746,11 +760,11 @@
     },
     {
       "component_type": "DataFlowEdge",
-      "name": "start_as_of_to_tick_as_of",
+      "name": "work_day_output_to_tick_as_of",
       "source_node": {
-        "$component_ref": "start"
+        "$component_ref": "work_day"
       },
-      "source_output": "as_of",
+      "source_output": "output",
       "destination_node": {
         "$component_ref": "tick"
       },
@@ -1022,6 +1036,42 @@
     },
     {
       "component_type": "DataFlowEdge",
+      "name": "start_cinatra_run_id_to_check_template_cinatra_run_id",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "cinatra_run_id",
+      "destination_node": {
+        "$component_ref": "check_template"
+      },
+      "destination_input": "cinatra_run_id"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "start_as_of_to_work_day_as_of",
+      "source_node": {
+        "$component_ref": "start"
+      },
+      "source_output": "as_of",
+      "destination_node": {
+        "$component_ref": "work_day"
+      },
+      "destination_input": "as_of"
+    },
+    {
+      "component_type": "DataFlowEdge",
+      "name": "check_template_run_day_to_work_day_run_day",
+      "source_node": {
+        "$component_ref": "check_template"
+      },
+      "source_output": "run_day",
+      "destination_node": {
+        "$component_ref": "work_day"
+      },
+      "destination_input": "run_day"
+    },
+    {
+      "component_type": "DataFlowEdge",
       "name": "start_request_round_to_check_template_request_round",
       "source_node": {
         "$component_ref": "start"
@@ -1104,7 +1154,6 @@
             "project_ref",
             "template_artifact_id",
             "anchor_date",
-            "as_of",
             "tool_agent"
           ],
           "hidden": [
@@ -1131,7 +1180,8 @@
         {
           "title": "as_of",
           "type": "string",
-          "description": "Enter the date in YYYY-MM-DD format for deciding which project tasks are ready to run."
+          "default": "",
+          "description": "Optional: the date for deciding which project tasks are ready to run, in YYYY-MM-DD format. Leave blank to work for the day of the run, for example on a repeated schedule."
         },
         {
           "title": "tool_agent",
@@ -1219,7 +1269,7 @@
       "data": {
         "agent_id": "project-manager-agent",
         "system": "You are the Project Manager agent in the CHECK phase. Follow the CHECK recipe of your skill exactly and return a single JSON object as specified there, nothing else.",
-        "user": "PHASE: CHECK\n\nCheck the template, the inputs and the agents of the tasks, as your CHECK recipe says.\n\nInputs:\n- project_ref: {{ project_ref }}\n- template_artifact_id: {{ template_artifact_id }}\n- anchor_date: {{ anchor_date }}\n- as_of: {{ as_of }}\n- request_round: {{ request_round }}\n- template_truncated: {{ truncated }}\n- template_text (the project template): {{ template_text }}\n\nThen return the check JSON per the CHECK recipe.",
+        "user": "PHASE: CHECK\n\nCheck the template, the inputs and the agents of the tasks, as your CHECK recipe says.\n\nInputs:\n- project_ref: {{ project_ref }}\n- template_artifact_id: {{ template_artifact_id }}\n- anchor_date: {{ anchor_date }}\n- as_of: {{ as_of }}\n- cinatra_run_id: {{ cinatra_run_id }}\n- request_round: {{ request_round }}\n- template_truncated: {{ truncated }}\n- template_text (the project template): {{ template_text }}\n\nThen return the check JSON per the CHECK recipe.",
         "cinatra_llm": {
           "preferredProvider": "anthropic",
           "preferredModel": "claude-sonnet-4-6"
@@ -1243,6 +1293,10 @@
           "type": "string"
         },
         {
+          "title": "cinatra_run_id",
+          "type": "string"
+        },
+        {
           "title": "request_round",
           "type": "string"
         },
@@ -1259,6 +1313,10 @@
         {
           "title": "check",
           "type": "string"
+        },
+        {
+          "title": "run_day",
+          "type": "string"
         }
       ],
       "metadata": {
@@ -1269,9 +1327,11 @@
           "packageName": "@cinatra-ai/project-manager-agent",
           "phase": "check",
           "tools": [
-            "agent_list"
+            "agent_list",
+            "agent_run_get",
+            "agent_run_trigger_get"
           ],
-          "description": "A model step that checks the template against the project template contract and the inputs, and checks through the agent list tool that the agent of every task is installed and approved. It asks no tool agent and writes nothing. It answers ok, or one line that names the first failure; only a run whose check answered ok goes on to the project binding."
+          "description": "A model step that checks the template against the project template contract and the inputs, and checks through the agent list tool that the agent of every task is installed and approved. When no date is given, it reads this run's start and time zone and answers the day of the run. It asks no tool agent and writes nothing. It answers ok, or one line that names the first failure; only a run whose check answered ok goes on to the project binding."
         }
       }
     },
@@ -1333,6 +1393,40 @@
           "description": "Fails the run with the check's one line through the host's stated refusal (run_refuse), when the template, an input or the agent of a task does not pass the check. It reads and writes nothing; no binding is saved and no tool agent is asked."
         }
       }
+    },
+    "work_day": {
+      "component_type": "PluginTemplateNode",
+      "id": "work_day",
+      "name": "The day the run works for",
+      "metadata": {
+        "cinatra": {
+          "publishes": false
+        }
+      },
+      "inputs": [
+        {
+          "title": "as_of",
+          "type": "string"
+        },
+        {
+          "title": "run_day",
+          "type": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "title": "output",
+          "type": "string"
+        }
+      ],
+      "branches": [
+        "next"
+      ],
+      "input_mapping": {},
+      "output_mapping": {},
+      "template": "{#- pyagentspec-input-hint: {{ as_of }} {{ run_day }} -#}{%- if as_of|trim|length > 0 -%}{{ as_of }}{%- else -%}{{ run_day }}{%- endif -%}",
+      "component_plugin_name": "NodesPlugin",
+      "component_plugin_version": "26.1.0"
     },
     "read_binding": {
       "component_type": "ApiNode",
