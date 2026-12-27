@@ -38,7 +38,7 @@ const TOOL_AGENT_OUTCOMES = ["set_up", "read", "commented", "closed", "refused",
 const MODEL_STEP_TOOLS = ["agent_run", "agent_run_get"];
 // TICK also checks that the agent of a task is installed and approved before it starts it.
 const TICK_TOOLS = [...MODEL_STEP_TOOLS, "agent_list"];
-const TOOLS_OF = { check_template: ["agent_list"], read_workspace: MODEL_STEP_TOOLS, read_project: MODEL_STEP_TOOLS, tick: TICK_TOOLS };
+const TOOLS_OF = { check_template: ["agent_list", "agent_run_get", "agent_run_trigger_get"], read_workspace: MODEL_STEP_TOOLS, read_project: MODEL_STEP_TOOLS, tick: TICK_TOOLS };
 
 const isModelStep = (node) => typeof node.url === "string" && node.url.endsWith("/api/llm-bridge");
 const apiNodes = Object.values(nodes).filter((node) => node.component_type === "ApiNode");
@@ -59,11 +59,11 @@ const section = (heading) => {
 
 // --- the flow ---------------------------------------------------------------
 
-test("the flow is start -> read_template -> the check -> stored binding -> workspace -> the binding -> read_project -> tick -> end", () => {
-  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "check_template", "check_gate", "check_refused", "read_binding", "agent_check", "agent_gate", "agent_refused", "read_workspace", "workspace_check", "workspace_gate", "workspace_refused", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
+test("the flow is start -> read_template -> the check -> the day -> stored binding -> workspace -> the binding -> read_project -> tick -> end", () => {
+  assert.deepEqual(oas.nodes.map((n) => n.$component_ref), ["start", "read_template", "check_template", "check_gate", "check_refused", "work_day", "read_binding", "agent_check", "agent_gate", "agent_refused", "read_workspace", "workspace_check", "workspace_gate", "workspace_refused", "bind_project", "bind_check", "bind_gate", "bind_refused", "read_project", "tick", "end"]);
   assert.deepEqual(
     oas.control_flow_connections.map((e) => `${e.from_node.$component_ref}->${e.to_node.$component_ref}`),
-    ["start->read_template", "read_template->check_template", "check_template->check_gate", "check_gate->read_binding", "check_gate->check_refused", "check_refused->end", "read_binding->agent_check", "agent_check->agent_gate", "agent_gate->read_workspace", "agent_gate->agent_refused", "agent_refused->end", "read_workspace->workspace_check", "workspace_check->workspace_gate", "workspace_gate->bind_project", "workspace_gate->workspace_refused", "workspace_refused->end", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
+    ["start->read_template", "read_template->check_template", "check_template->check_gate", "check_gate->work_day", "work_day->read_binding", "check_gate->check_refused", "check_refused->end", "read_binding->agent_check", "agent_check->agent_gate", "agent_gate->read_workspace", "agent_gate->agent_refused", "agent_refused->end", "read_workspace->workspace_check", "workspace_check->workspace_gate", "workspace_gate->bind_project", "workspace_gate->workspace_refused", "workspace_refused->end", "bind_project->bind_check", "bind_check->bind_gate", "bind_gate->read_project", "bind_gate->bind_refused", "bind_refused->end", "read_project->tick", "tick->end"],
   );
   assert.deepEqual(oas.outputs, [{ title: "result", type: "string" }]);
 });
@@ -297,13 +297,13 @@ test("the skill keeps a project on one template item, one tool and one project m
   assert.match(requests, /You never set the project up again under another template item or another tool agent/);
 });
 
-test("the skill documents the three tools, the answers of the run start, and no other tool", () => {
+test("the skill documents the four tools, the answers of the run start, and no other tool", () => {
   const tools = section("## Tools");
-  for (const tool of TICK_TOOLS) assert.ok(tools.includes("`" + tool + "`"), `${tool} is documented`);
+  for (const tool of [...TICK_TOOLS, "agent_run_trigger_get"]) assert.ok(tools.includes("`" + tool + "`"), `${tool} is documented`);
   for (const word of ["idempotencyKey", "alreadyStarted", "requeued", "stepResults", "output_data"]) {
     assert.ok(tools.includes(word), `the tools section explains ${word}`);
   }
-  assert.match(tools, /You have three tools and no other/);
+  assert.match(tools, /You have four tools and no other/);
   assert.match(tools, /the TICK phase is offered `agent_list` too/);
 });
 
@@ -366,7 +366,7 @@ test("the skill checks the template and the inputs before a phase asks any agent
 test("the flow gives READ PROJECT the template it must check, and the day it reads for", () => {
   const inputs = nodes.read_project.inputs.map((i) => i.title).sort();
   assert.deepEqual(inputs, ["anchor_date", "as_of", "assignees", "project_ref", "request_round", "template_artifact_id", "template_text", "tool_agent", "truncated"]);
-  for (const [from, output, input] of [["read_template", "text", "template_text"], ["read_template", "truncated", "truncated"], ["start", "as_of", "as_of"]]) {
+  for (const [from, output, input] of [["read_template", "text", "template_text"], ["read_template", "truncated", "truncated"], ["work_day", "output", "as_of"]]) {
     assert.ok(oas.data_flow_connections.some((e) => e.source_node.$component_ref === from && e.source_output === output
       && e.destination_node.$component_ref === "read_project" && e.destination_input === input), `${from}.${output} -> read_project.${input}`);
   }

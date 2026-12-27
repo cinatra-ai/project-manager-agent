@@ -37,16 +37,13 @@ test("every visible start input has a default or a required declaration", () => 
   }
 });
 
-test("as_of is an explicit required date with no implicit runtime date", () => {
-  assert.ok(start.metadata.cinatra.required.includes("as_of"));
+test("as_of is optional: a repeated run copies its inputs, so a blank date means the day of the run", () => {
+  assert.ok(!start.metadata.cinatra.required.includes("as_of"));
   const input = inputOf("as_of");
-  assert.equal(hasDefault(input), false);
+  assert.equal(input.default, "");
   assert.match(input.description, /YYYY-MM-DD/);
   assert.match(input.description, /date.*ready/i);
-  const missing = structuredClone(flow);
-  missing.$referenced_components.start.metadata.cinatra.required =
-    start.metadata.cinatra.required.filter((title) => title !== "as_of");
-  assert.ok(unresolvedVisibleInputs(missing).includes("as_of"));
+  assert.match(input.description, /Leave blank to work for the day of the run/);
 });
 
 test("the project, the template, the anchor date and the tool agent stay required without defaults", () => {

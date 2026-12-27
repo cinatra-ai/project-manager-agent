@@ -17,6 +17,7 @@ Generic project manager agent: it runs a project from a Cinatra project template
 - Start a task only when its dependencies are done, its start date has come and no person has claimed its work item, and list overdue work
 - Record the template item, tool agent, workspace and project manager the first time a project runs. Each run asks the tool agent for its current workspace before set-up. If any value differs or the workspace is missing or unreadable, the run stops and explains why before anything changes in the tool.
 - Ask the agent of the project tool to comment on a work item and to close it when the agent of the task has finished, and read what became of each request before it counts it as done
+- Work for the day of each run when no date is given, for example on a repeated schedule
 - Leave checkpoints to people: a person marks a checkpoint done, and a person decides an approval
 - Send the work of a rejected approval back to its agent for revision, once
 - Report refusals and failed runs as they are, without trying again with other arguments

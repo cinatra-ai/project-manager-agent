@@ -144,7 +144,8 @@ test("the template and input check runs before the binding, and its refusal ends
   assert.deepEqual(toStep("read_template"), ["check_template"]);
   assert.deepEqual(toStep("check_template"), ["check_gate"]);
   assert.deepEqual(nodes.check_gate.mapping, { ok: "ok" });
-  assert.deepEqual(toStep("check_gate", "ok"), ["read_binding"]);
+  assert.deepEqual(toStep("check_gate", "ok"), ["work_day"]);
+  assert.deepEqual(toStep("work_day"), ["read_binding"]);
   assert.deepEqual(toStep("check_gate", "default"), ["check_refused"]);
   assert.deepEqual(toStep("check_refused"), ["end"]);
   const refuse = nodes.check_refused;
@@ -171,14 +172,14 @@ test("a first run refused by the check leaves no binding, and the next valid run
   assert.equal(nodes.bind_project.data.input.ifAbsent, true);
 });
 
-test("the check is a model step that asks no tool agent: it is offered the agent list and no other tool", () => {
+test("the check is a model step that asks no tool agent: it reads the agent list and its own run", () => {
   const step = nodes.check_template;
   assert.equal(step.url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
-  assert.deepEqual(step.metadata.cinatra.tools, ["agent_list"]);
+  assert.deepEqual(step.metadata.cinatra.tools, ["agent_list", "agent_run_get", "agent_run_trigger_get"]);
   assert.equal(step.metadata.cinatra.riskClass, "read_only");
   assert.equal(step.metadata.cinatra.publishes, false);
-  assert.deepEqual(step.outputs.map((o) => o.title), ["check"]);
-  for (const input of ["project_ref", "template_artifact_id", "anchor_date", "as_of", "request_round"]) {
+  assert.deepEqual(step.outputs.map((o) => o.title), ["check", "run_day"]);
+  for (const input of ["project_ref", "template_artifact_id", "anchor_date", "as_of", "cinatra_run_id", "request_round"]) {
     assert.ok(fed("start", input, "check_template", input), `start ${input} -> check_template`);
   }
   assert.ok(fed("read_template", "text", "check_template", "template_text"));
@@ -186,7 +187,36 @@ test("the check is a model step that asks no tool agent: it is offered the agent
   const recipe = skill.slice(skill.indexOf("### CHECK"));
   assert.match(recipe, /Do the check of the Check before you start section/);
   assert.match(recipe, /For every task that has a `worker`, check its agent with `agent_list` as rule 3 says/);
-  assert.match(recipe, /\{"check": "ok"\}/);
+  assert.match(recipe, /\{"check": "ok", "run_day": "<the day of this run>"\}/);
+});
+
+const workDay = (as_of, run_day) => renderTemplate(nodes.work_day.template, { as_of, run_day });
+
+// Breaks if a repeated run, whose inputs are a copy, works for the day of another run.
+test("a given date is used unchanged, and a blank one becomes the day of the run", () => {
+  assert.equal(nodes.work_day.component_type, "PluginTemplateNode");
+  assert.equal(workDay("2027-03-01", ""), "2027-03-01");
+  assert.equal(workDay("2027-03-01", "2027-05-09"), "2027-03-01");
+  assert.equal(workDay("", "2027-03-02"), "2027-03-02");
+  assert.equal(workDay("  ", "2027-03-03"), "2027-03-03");
+  assert.ok(fed("start", "as_of", "work_day", "as_of"));
+  assert.ok(fed("check_template", "run_day", "work_day", "run_day"));
+  for (const step of ["read_project", "tick"]) {
+    assert.ok(fed("work_day", "output", step, "as_of"), step);
+    assert.ok(!fed("start", "as_of", step, "as_of"), step);
+  }
+});
+
+test("the day of the run comes from the run's own start and time zone, never from a guess", () => {
+  const start = skill.indexOf("## The day you work for");
+  assert.ok(start >= 0);
+  const text = skill.slice(start, skill.indexOf("## Check before you start"));
+  assert.match(text, /`agent_run_get` with `runId` set to `cinatra_run_id`/);
+  assert.match(text, /`startedAt` is the moment this run started, in UTC/);
+  assert.match(text, /`agent_run_trigger_get` with the same `runId`/);
+  assert.match(text, /When the answer is `null`, the run has no schedule: use UTC/);
+  assert.match(text, /When a call answers an error or `startedAt` is empty, the check fails/);
+  assert.match(text, /never guess it/);
 });
 
 test("read the stored binding before any workspace request", () => {
