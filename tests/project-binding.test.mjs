@@ -219,6 +219,20 @@ test("the day of the run comes from the run's own start and time zone, never fro
   assert.match(text, /never guess it/);
 });
 
+// Breaks if the day is read off the UTC date: near midnight that is the day before or after.
+test("the day of the run is the date of its start in the run's time zone, not in UTC", () => {
+  const start = skill.indexOf("## The day you work for");
+  const text = skill.slice(start, skill.indexOf("## Check before you start"));
+  assert.match(text, /`timezone` is the time zone of the run/);
+  assert.match(text, /The day is the calendar date of `startedAt` in that time zone, in the form YYYY-MM-DD/);
+  const example = text.match(/For example, `([^`]+)` is the day `([^`]+)` in `([^`]+)`/);
+  assert.ok(example, "the skill shows the conversion with an example");
+  const [, startedAt, day, timeZone] = example;
+  const dayIn = (zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(startedAt));
+  assert.equal(day, dayIn(timeZone));
+  assert.notEqual(day, dayIn("UTC"), "the example crosses midnight");
+});
+
 test("read the stored binding before any workspace request", () => {
   const read = nodes.read_binding;
   assert.equal(read.component_type, "ApiNode");
