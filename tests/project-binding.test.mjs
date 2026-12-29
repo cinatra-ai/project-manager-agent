@@ -144,7 +144,8 @@ test("the template and input check runs before the binding, and its refusal ends
   assert.deepEqual(toStep("read_template"), ["check_template"]);
   assert.deepEqual(toStep("check_template"), ["check_gate"]);
   assert.deepEqual(nodes.check_gate.mapping, { ok: "ok" });
-  assert.deepEqual(toStep("check_gate", "ok"), ["read_binding"]);
+  assert.deepEqual(toStep("check_gate", "ok"), ["work_day"]);
+  assert.deepEqual(toStep("work_day"), ["read_binding"]);
   assert.deepEqual(toStep("check_gate", "default"), ["check_refused"]);
   assert.deepEqual(toStep("check_refused"), ["end"]);
   const refuse = nodes.check_refused;
@@ -171,14 +172,14 @@ test("a first run refused by the check leaves no binding, and the next valid run
   assert.equal(nodes.bind_project.data.input.ifAbsent, true);
 });
 
-test("the check is a model step that asks no tool agent: it is offered the agent list and no other tool", () => {
+test("the check is a model step that asks no tool agent: it reads the agent list and its own run", () => {
   const step = nodes.check_template;
   assert.equal(step.url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
-  assert.deepEqual(step.metadata.cinatra.tools, ["agent_list"]);
+  assert.deepEqual(step.metadata.cinatra.tools, ["agent_list", "agent_run_get", "agent_run_trigger_get"]);
   assert.equal(step.metadata.cinatra.riskClass, "read_only");
   assert.equal(step.metadata.cinatra.publishes, false);
-  assert.deepEqual(step.outputs.map((o) => o.title), ["check"]);
-  for (const input of ["project_ref", "template_artifact_id", "anchor_date", "as_of", "request_round"]) {
+  assert.deepEqual(step.outputs.map((o) => o.title), ["check", "run_day"]);
+  for (const input of ["project_ref", "template_artifact_id", "anchor_date", "as_of", "cinatra_run_id", "request_round"]) {
     assert.ok(fed("start", input, "check_template", input), `start ${input} -> check_template`);
   }
   assert.ok(fed("read_template", "text", "check_template", "template_text"));
@@ -186,7 +187,149 @@ test("the check is a model step that asks no tool agent: it is offered the agent
   const recipe = skill.slice(skill.indexOf("### CHECK"));
   assert.match(recipe, /Do the check of the Check before you start section/);
   assert.match(recipe, /For every task that has a `worker`, check its agent with `agent_list` as rule 3 says/);
-  assert.match(recipe, /\{"check": "ok"\}/);
+  assert.match(recipe, /\{"check": "ok", "run_day": "<the day of this run>"\}/);
+  // A refusal names every declared output too, so the person gets its reason.
+  assert.match(recipe, /\{"check": "<one line of at most 300 characters that names the first failure>", "run_day": ""\}/);
+});
+
+// Every input a prompt names, with the output that feeds it: from the text the
+// model reads back to the step the value comes from. A label that shows another
+// value, an input fed from the wrong output or from two, all change this list.
+function promptInputs(step) {
+  const lines = nodes[step].data.user.split("\n").filter((line) => line.startsWith("- "));
+  const shown = lines.map((line) => {
+    const named = /^- (\w+)(?: \([^)]*\))?: \{\{ (\w+) \}\}$/.exec(line);
+    assert.ok(named, `${step}: a line that is not "- label: {{ input }}": ${line}`);
+    const [, label, input] = named;
+    const sources = flow.data_flow_connections
+      .filter((e) => e.destination_node.$component_ref === step && e.destination_input === input)
+      .map((e) => `${e.source_node.$component_ref}.${e.source_output}`);
+    return [label, sources.join(" + ")];
+  });
+  assert.equal(new Set(shown.map(([label]) => label)).size, shown.length, `${step}: a label stands twice`);
+  return Object.fromEntries(shown);
+}
+
+// Breaks if a label shows another value: with cinatra_run_id and
+// template_artifact_id swapped, a run without a date looks up the wrong run.
+test("each labelled input of a prompt shows the value of its own source", () => {
+  assert.deepEqual(promptInputs("check_template"), {
+    project_ref: "start.project_ref",
+    template_artifact_id: "start.template_artifact_id",
+    anchor_date: "start.anchor_date",
+    as_of: "start.as_of",
+    cinatra_run_id: "start.cinatra_run_id",
+    request_round: "start.request_round",
+    template_truncated: "read_template.truncated",
+    template_text: "read_template.text",
+  });
+  assert.deepEqual(promptInputs("read_workspace"), {
+    tool_agent: "start.tool_agent",
+    project_ref: "start.project_ref",
+    cinatra_run_id: "start.cinatra_run_id",
+  });
+  assert.deepEqual(promptInputs("read_project"), {
+    tool_agent: "start.tool_agent",
+    project_ref: "start.project_ref",
+    template_artifact_id: "start.template_artifact_id",
+    anchor_date: "start.anchor_date",
+    as_of: "work_day.output",
+    assignees: "start.assignees",
+    request_round: "start.request_round",
+    template_truncated: "read_template.truncated",
+    template_text: "read_template.text",
+  });
+  assert.deepEqual(promptInputs("tick"), {
+    tool_agent: "start.tool_agent",
+    project_ref: "start.project_ref",
+    as_of: "work_day.output",
+    template_truncated: "read_template.truncated",
+    project_status: "read_project.project_status",
+    read_note: "read_project.read_note",
+    items: "read_project.items",
+    template_text: "read_template.text",
+  });
+  assert.match(nodes.tick.data.user, /for the day \{\{ as_of \}\}/);
+});
+
+// The values the check for the day of a run is given, taken along the flow's own
+// edges, so a wrong edge gives the wrong day.
+function dayTheStepsGet(step, outputs) {
+  const valueAt = (node, input) => {
+    const into = flow.data_flow_connections.filter(
+      (e) => e.destination_node.$component_ref === node && e.destination_input === input,
+    );
+    assert.equal(into.length, 1, `${node}.${input} has one source`);
+    const from = into[0].source_node.$component_ref;
+    if (from !== "work_day") return outputs[from][into[0].source_output];
+    assert.equal(into[0].source_output, "output");
+    return workDay(valueAt("work_day", "as_of"), valueAt("work_day", "run_day"));
+  };
+  return valueAt(step, "as_of");
+}
+
+test("a repeated run without a date reaches the project with the day its check answered", () => {
+  const outputs = (as_of, run_day) => ({
+    start: { as_of, anchor_date: "2020-01-01", cinatra_run_id: "run-7" },
+    check_template: { check: "ok", run_day },
+  });
+  for (const step of ["read_project", "tick"]) {
+    assert.equal(dayTheStepsGet(step, outputs("", "2027-03-02")), "2027-03-02", step);
+    assert.equal(dayTheStepsGet(step, outputs("", "2027-03-03")), "2027-03-03", step);
+    assert.equal(dayTheStepsGet(step, outputs("2027-03-01", "2027-03-03")), "2027-03-01", step);
+  }
+});
+
+const workDay = (as_of, run_day) => renderTemplate(nodes.work_day.template, { as_of, run_day });
+
+// Breaks if a repeated run, whose inputs are a copy, works for the day of another run.
+test("a given date is used unchanged, and a blank one becomes the day of the run", () => {
+  assert.equal(nodes.work_day.component_type, "PluginTemplateNode");
+  assert.equal(workDay("2027-03-01", ""), "2027-03-01");
+  assert.equal(workDay("2027-03-01", "2027-05-09"), "2027-03-01");
+  assert.equal(workDay("", "2027-03-02"), "2027-03-02");
+  assert.equal(workDay("  ", "2027-03-03"), "2027-03-03");
+  assert.ok(fed("start", "as_of", "work_day", "as_of"));
+  assert.ok(fed("check_template", "run_day", "work_day", "run_day"));
+  for (const step of ["read_project", "tick"]) {
+    assert.ok(fed("work_day", "output", step, "as_of"), step);
+    assert.ok(!fed("start", "as_of", step, "as_of"), step);
+  }
+});
+
+test("the day of the run comes from the run's own start and time zone, never from a guess", () => {
+  const start = skill.indexOf("## The day you work for");
+  assert.ok(start >= 0);
+  const text = skill.slice(start, skill.indexOf("## Check before you start"));
+  assert.match(text, /`agent_run_get` with `runId` set to `cinatra_run_id`/);
+  assert.match(text, /`startedAt` is the moment this run started, in UTC/);
+  assert.match(text, /`agent_run_trigger_get` with the same `runId`/);
+  assert.match(text, /When the answer is `null`, the run has no schedule: use UTC/);
+  assert.match(text, /When a call answers an error or `startedAt` is empty, the check fails/);
+  assert.match(text, /never guess it/);
+});
+
+// Breaks if the day is read off the UTC date: near midnight that is the day before or after.
+test("the day of the run is the date of its start in the run's time zone, not in UTC", () => {
+  const start = skill.indexOf("## The day you work for");
+  const text = skill.slice(start, skill.indexOf("## Check before you start"));
+  assert.match(text, /`timezone` is the time zone of the run/);
+  assert.match(text, /The day is the calendar date of `startedAt` in that time zone, in the form YYYY-MM-DD/);
+  const example = text.match(/For example, `([^`]+)` is the day `([^`]+)` in `([^`]+)`/);
+  assert.ok(example, "the skill shows the conversion with an example");
+  const [, startedAt, day, timeZone] = example;
+  const dayIn = (zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(startedAt));
+  assert.equal(day, dayIn(timeZone));
+  assert.notEqual(day, dayIn("UTC"), "the example crosses midnight");
+});
+
+// Breaks if CHECK refuses a repeat that has no date, or never looks its day up: the
+// date tests above read the conversion alone, not that CHECK uses it.
+test("CHECK accepts a blank as_of and then finds the day of the run", () => {
+  const rules = skill.slice(skill.indexOf("## Check before you start"), skill.indexOf("## Tools"));
+  assert.match(rules, /Only in CHECK may `as_of` be blank: then the day of the run is found as The day you work for section says/);
+  const recipe = skill.slice(skill.indexOf("### CHECK"), skill.indexOf("### WORKSPACE"));
+  assert.match(recipe, /When `as_of` is blank, find the day of this run as The day you work for section says/);
 });
 
 test("read the stored binding before any workspace request", () => {

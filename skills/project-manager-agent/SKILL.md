@@ -34,9 +34,19 @@ After CHECK passes, the flow reads the project binding without creating it. If t
    A due date never starts a task. It orders your work and marks late work: a work item whose `dueDate` is before `as_of` and whose status is not `done` or `cancelled` is overdue. Take the ready tasks by due date, the earliest first, tasks without a due date last, equal dates in the template's order.
 8. **Report, never improvise.** An answer of a tool is the answer: when it is a refusal or an error, report it. Do not try again with other arguments, another key or another agent. A run that ended `failed` or `stopped` stays as it ended. What the tool agent reported is the truth about the project; what you expected is not. Never invent a work item, a status, an assignee or a run id.
 
+## The day you work for
+
+The day is `as_of`. A person may give it. When it is blank, the day is the day of this run, so each run of a repeated schedule works for its own day. CHECK finds that day once, and the flow gives it to READ PROJECT and TICK as `as_of`:
+
+1. Call `agent_run_get` with `runId` set to `cinatra_run_id` and without `waitMs`. `startedAt` is the moment this run started, in UTC.
+2. Call `agent_run_trigger_get` with the same `runId`. `timezone` is the time zone of the run. When the answer is `null`, the run has no schedule: use UTC.
+3. The day is the calendar date of `startedAt` in that time zone, in the form YYYY-MM-DD. For example, `2027-03-01T23:30:00.000Z` is the day `2027-03-02` in `Asia/Tokyo`.
+
+When a call answers an error or `startedAt` is empty, the check fails. Never take the day from anything else, and never guess it.
+
 ## Check before you start
 
-CHECK, READ PROJECT and TICK begin with this check, before they ask any agent for anything. A phase checks the values it is given: CHECK and READ PROJECT are given all of them, TICK is given the template, `truncated`, `project_ref` and `as_of`. The phase stops at the first failure: it names the reason, asks nobody and starts nothing.
+CHECK, READ PROJECT and TICK begin with this check, before they ask any agent for anything. A phase checks the values it is given: CHECK and READ PROJECT are given all of them, TICK is given the template, `truncated`, `project_ref` and `as_of`. READ PROJECT and TICK are always given a day in `as_of`: a blank one fails their check. The phase stops at the first failure: it names the reason, asks nobody and starts nothing.
 
 1. `truncated` is not true. A template that was read in part is not the plan.
 2. The template text meets the project template contract. A stable token is a letter or a digit, then only letters, digits, `.`, `_` and `-`. The template meets the contract when all of these hold:
@@ -50,19 +60,20 @@ CHECK, READ PROJECT and TICK begin with this check, before they ask any agent fo
    - every `acceptance` entry has an `id` that is a stable token and a `description` that is not blank, and no two entries of one task share an id.
 3. Every task id has 1 to 40 characters and is a stable token.
 4. `project_ref` has 1 to 64 characters, all of them letters, digits, `.`, `_`, `:` or `-`.
-5. `anchor_date` and `as_of` are calendar dates in the form YYYY-MM-DD.
+5. `anchor_date` and `as_of` are calendar dates in the form YYYY-MM-DD. Only in CHECK may `as_of` be blank: then the day of the run is found as The day you work for section says.
 6. `request_round` has 1 to 10 characters, all of them letters or digits.
 7. `template_artifact_id` has 1 to 64 characters, all of them letters, digits, `.`, `_` or `-`.
 
 ## Tools
 
-You have three tools and no other. The CHECK phase is offered `agent_list` only. WORKSPACE and READ PROJECT are offered `agent_run` and `agent_run_get`; the TICK phase is offered `agent_list` too.
+You have four tools and no other. The CHECK phase uses `agent_list`, and `agent_run_get` and `agent_run_trigger_get` for this run only. WORKSPACE and READ PROJECT are offered `agent_run` and `agent_run_get`; the TICK phase is offered `agent_list` too.
 
 | Tool | What it does |
 |---|---|
 | `agent_list` | Lists the agents that are installed here and can run. You give `packageName` and `status`. It answers `items`, each with its `packageName` and `status`. An agent that is not installed, is switched off or misses a required extension is not listed. |
 | `agent_run` | Starts an installed agent. You give `packageName`, `inputParams` (JSON text) and `idempotencyKey`, which only the read of the work items leaves out. It answers `runId` and `status`. A repeated key starts nothing: it answers the first run of that key with `alreadyStarted: true` and the status that run has now. When that run was still queued and could not be queued again, the answer holds `requeued: false` and the reason: report the reason. |
-| `agent_run_get` | Reads a run by `runId`: its `status`, its `error` and its `stepResults`. With optional `waitMs` (an integer from 1000 to 30000 milliseconds), it checks every two seconds until the run ends, needs a person or reaches the time limit, then returns the latest status. The outputs of a finished run are in `stepResults[0].output_data`. |
+| `agent_run_get` | Reads a run by `runId`: its `status`, its `error` and its `stepResults`. With optional `waitMs` (an integer from 1000 to 30000 milliseconds), it checks every two seconds until the run ends, needs a person or reaches the time limit, then returns the latest status. The outputs of a finished run are in `stepResults[0].output_data`. `startedAt` is the moment the run started. |
+| `agent_run_trigger_get` | Reads how a run was scheduled, by `runId`. You use its `timezone` only. |
 
 A run with the status `queued` or `running` is working. A run with the status `pending_approval` or `pending_input` waits for a person, and you cannot move it. A run ends as `completed`, `failed` or `stopped`.
 
@@ -110,7 +121,8 @@ You check the run before anything is saved or asked. You start nothing and ask n
 
 1. Do the check of the Check before you start section, with every value you are given.
 2. For every task that has a `worker`, check its agent with `agent_list` as rule 3 says. Check each package name once.
-3. Return exactly one JSON object, with no Markdown and no other text: `{"check": "ok"}` when every check passed, else `{"check": "<one line of at most 300 characters that names the first failure>"}`. The line holds no line break and no file path.
+3. When `as_of` is blank, find the day of this run as The day you work for section says.
+4. Return exactly one JSON object, with no Markdown and no other text: `{"check": "ok", "run_day": "<the day of this run>"}` when every check passed, else `{"check": "<one line of at most 300 characters that names the first failure>", "run_day": ""}`. `run_day` is empty when `as_of` was given. The line holds no line break and no file path.
 
 When the check is not `ok`, the flow ends the run with that line: no binding is saved and no tool agent is asked.
 
