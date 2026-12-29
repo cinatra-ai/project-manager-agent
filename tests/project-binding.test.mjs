@@ -190,6 +190,94 @@ test("the check is a model step that asks no tool agent: it reads the agent list
   assert.match(recipe, /\{"check": "ok", "run_day": "<the day of this run>"\}/);
 });
 
+// Every input a prompt names, with the output that feeds it: from the text the
+// model reads back to the step the value comes from. A label that shows another
+// value, an input fed from the wrong output or from two, all change this list.
+function promptInputs(step) {
+  const lines = nodes[step].data.user.split("\n").filter((line) => line.startsWith("- "));
+  const shown = lines.map((line) => {
+    const named = /^- (\w+)(?: \([^)]*\))?: \{\{ (\w+) \}\}$/.exec(line);
+    assert.ok(named, `${step}: a line that is not "- label: {{ input }}": ${line}`);
+    const [, label, input] = named;
+    const sources = flow.data_flow_connections
+      .filter((e) => e.destination_node.$component_ref === step && e.destination_input === input)
+      .map((e) => `${e.source_node.$component_ref}.${e.source_output}`);
+    return [label, sources.join(" + ")];
+  });
+  assert.equal(new Set(shown.map(([label]) => label)).size, shown.length, `${step}: a label stands twice`);
+  return Object.fromEntries(shown);
+}
+
+// Breaks if a label shows another value: with cinatra_run_id and
+// template_artifact_id swapped, a run without a date looks up the wrong run.
+test("each labelled input of a prompt shows the value of its own source", () => {
+  assert.deepEqual(promptInputs("check_template"), {
+    project_ref: "start.project_ref",
+    template_artifact_id: "start.template_artifact_id",
+    anchor_date: "start.anchor_date",
+    as_of: "start.as_of",
+    cinatra_run_id: "start.cinatra_run_id",
+    request_round: "start.request_round",
+    template_truncated: "read_template.truncated",
+    template_text: "read_template.text",
+  });
+  assert.deepEqual(promptInputs("read_workspace"), {
+    tool_agent: "start.tool_agent",
+    project_ref: "start.project_ref",
+    cinatra_run_id: "start.cinatra_run_id",
+  });
+  assert.deepEqual(promptInputs("read_project"), {
+    tool_agent: "start.tool_agent",
+    project_ref: "start.project_ref",
+    template_artifact_id: "start.template_artifact_id",
+    anchor_date: "start.anchor_date",
+    as_of: "work_day.output",
+    assignees: "start.assignees",
+    request_round: "start.request_round",
+    template_truncated: "read_template.truncated",
+    template_text: "read_template.text",
+  });
+  assert.deepEqual(promptInputs("tick"), {
+    tool_agent: "start.tool_agent",
+    project_ref: "start.project_ref",
+    as_of: "work_day.output",
+    template_truncated: "read_template.truncated",
+    project_status: "read_project.project_status",
+    read_note: "read_project.read_note",
+    items: "read_project.items",
+    template_text: "read_template.text",
+  });
+  assert.match(nodes.tick.data.user, /for the day \{\{ as_of \}\}/);
+});
+
+// The values the check for the day of a run is given, taken along the flow's own
+// edges, so a wrong edge gives the wrong day.
+function dayTheStepsGet(step, outputs) {
+  const valueAt = (node, input) => {
+    const into = flow.data_flow_connections.filter(
+      (e) => e.destination_node.$component_ref === node && e.destination_input === input,
+    );
+    assert.equal(into.length, 1, `${node}.${input} has one source`);
+    const from = into[0].source_node.$component_ref;
+    if (from !== "work_day") return outputs[from][into[0].source_output];
+    assert.equal(into[0].source_output, "output");
+    return workDay(valueAt("work_day", "as_of"), valueAt("work_day", "run_day"));
+  };
+  return valueAt(step, "as_of");
+}
+
+test("a repeated run without a date reaches the project with the day its check answered", () => {
+  const outputs = (as_of, run_day) => ({
+    start: { as_of, anchor_date: "2020-01-01", cinatra_run_id: "run-7" },
+    check_template: { check: "ok", run_day },
+  });
+  for (const step of ["read_project", "tick"]) {
+    assert.equal(dayTheStepsGet(step, outputs("", "2027-03-02")), "2027-03-02", step);
+    assert.equal(dayTheStepsGet(step, outputs("", "2027-03-03")), "2027-03-03", step);
+    assert.equal(dayTheStepsGet(step, outputs("2027-03-01", "2027-03-03")), "2027-03-01", step);
+  }
+});
+
 const workDay = (as_of, run_day) => renderTemplate(nodes.work_day.template, { as_of, run_day });
 
 // Breaks if a repeated run, whose inputs are a copy, works for the day of another run.
