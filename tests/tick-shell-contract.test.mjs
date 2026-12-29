@@ -305,6 +305,8 @@ test("the skill documents the four tools, the answers of the run start, and no o
   }
   assert.match(tools, /You have four tools and no other/);
   assert.match(tools, /the TICK phase is offered `agent_list` too/);
+  // CHECK needs both run reads, or a repeat without a date has no day.
+  assert.match(tools, /The CHECK phase uses `agent_list`, and `agent_run_get` and `agent_run_trigger_get` for this run only/);
 });
 
 test("the skill states the request vocabulary of the tool agent, and only its inputs", () => {

@@ -188,6 +188,8 @@ test("the check is a model step that asks no tool agent: it reads the agent list
   assert.match(recipe, /Do the check of the Check before you start section/);
   assert.match(recipe, /For every task that has a `worker`, check its agent with `agent_list` as rule 3 says/);
   assert.match(recipe, /\{"check": "ok", "run_day": "<the day of this run>"\}/);
+  // A refusal names every declared output too, so the person gets its reason.
+  assert.match(recipe, /\{"check": "<one line of at most 300 characters that names the first failure>", "run_day": ""\}/);
 });
 
 // Every input a prompt names, with the output that feeds it: from the text the
@@ -319,6 +321,15 @@ test("the day of the run is the date of its start in the run's time zone, not in
   const dayIn = (zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(startedAt));
   assert.equal(day, dayIn(timeZone));
   assert.notEqual(day, dayIn("UTC"), "the example crosses midnight");
+});
+
+// Breaks if CHECK refuses a repeat that has no date, or never looks its day up: the
+// date tests above read the conversion alone, not that CHECK uses it.
+test("CHECK accepts a blank as_of and then finds the day of the run", () => {
+  const rules = skill.slice(skill.indexOf("## Check before you start"), skill.indexOf("## Tools"));
+  assert.match(rules, /Only in CHECK may `as_of` be blank: then the day of the run is found as The day you work for section says/);
+  const recipe = skill.slice(skill.indexOf("### CHECK"), skill.indexOf("### WORKSPACE"));
+  assert.match(recipe, /When `as_of` is blank, find the day of this run as The day you work for section says/);
 });
 
 test("read the stored binding before any workspace request", () => {
